@@ -1,3 +1,4 @@
+import { unlockInterfaceSounds, playInterfaceSound } from "@/lib/interfaceSounds";
 import { useState, useRef, useEffect } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -199,9 +200,11 @@ export default function PostCard({ post, currentUser, onUpdate, onDelete }) {
   const [pollLoading, setPollLoading] = useState(false);
 
   const handleLike = async () => {
+    unlockInterfaceSounds();
     try {
       const res = await axios.post(`${API}/posts/${post.id}/like`);
       setIsLiked(res.data.liked);
+      if (res.data.liked) playInterfaceSound("like");
       setLikesCount((p) => (res.data.liked ? p + 1 : p - 1));
     } catch {
       toast.error(t("postcard.err_like"));
