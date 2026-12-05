@@ -1,3 +1,4 @@
+import { playInterfaceSound } from "@/lib/interfaceSounds";
 import { useState, useEffect, useCallback } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -440,7 +441,7 @@ export default function Layout({
               <button
                 key={item.path}
                 data-testid={item.testId}
-                onClick={() => navigate(item.path)}
+                onClick={() => { if (!active) playInterfaceSound("tap"); navigate(item.path); }}
                 title={item.label}
                 className={`relative flex items-center py-3 rounded-xl transition-all duration-200 text-left ${sbExpanded ? "gap-4 px-4" : "justify-center px-0"}`}
                 style={{
@@ -839,7 +840,7 @@ export default function Layout({
                 <button
                   key={item.path}
                   data-testid={item.testId}
-                  onClick={() => navigate(item.path)}
+                  onClick={() => { if (!active) playInterfaceSound("tap"); navigate(item.path); }}
                   className="flex flex-col items-center gap-0.5"
                   style={{ color: active ? "var(--nexus-accent)" : "#859397" }}
                 >
