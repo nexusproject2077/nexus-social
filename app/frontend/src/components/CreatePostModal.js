@@ -1,3 +1,4 @@
+import { unlockInterfaceSounds, playInterfaceSound } from "@/lib/interfaceSounds";
 import { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
@@ -96,6 +97,7 @@ export default function CreatePostModal({ open, onClose, onPostCreated }) {
   };
 
   const handleSubmit = async (e) => {
+    unlockInterfaceSounds();
     e.preventDefault();
 
     // --- Story : média obligatoire, publié vers /stories (expire en 24h) ---
@@ -110,6 +112,7 @@ export default function CreatePostModal({ open, onClose, onPostCreated }) {
         form.append("media_type", mediaType);
         form.append("media_url", mediaPreview); // base64 (CAS URL du backend)
         await axios.post(`${API}/stories`, form);
+        playInterfaceSound("success");
         toast.success(t("story_published"));
         resetForm();
         onClose?.();
@@ -162,6 +165,7 @@ export default function CreatePostModal({ open, onClose, onPostCreated }) {
 
       onPostCreated(response.data);
       resetForm();
+      playInterfaceSound("success");
       toast.success(mode === "poll" ? t("poll_published") : t("post_created"));
     } catch (error) {
       console.error(t("error_create_post_log"), error);
