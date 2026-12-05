@@ -1,3 +1,4 @@
+import { unlockInterfaceSounds, playInterfaceSound } from "@/lib/interfaceSounds";
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback, Fragment } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -1111,6 +1112,7 @@ export default function MessagesPage({ user }) {
   };
 
   const handleSendMessage = async (e) => {
+    unlockInterfaceSounds();
     e?.preventDefault();
     // Appui long sur « Envoyer » → planification (on ne part pas tout de suite).
     if (sendLpFired.current) { sendLpFired.current = false; return; }
@@ -1139,6 +1141,7 @@ export default function MessagesPage({ user }) {
         });
         if (res.data) setMessages(p => [...p, res.data]);
       }
+      if (selectedGroupId || selectedUserId) playInterfaceSound("send");
       setMessageContent(""); setReplyingTo(null); setPendingImage(null); setPendingAudio(null);
       fetchConversations();
       if (isGroup) fetchGroups();  // remonte le groupe en haut de la liste
@@ -2177,7 +2180,7 @@ export default function MessagesPage({ user }) {
                 />
                 {/* « + » → menu d'outils (Dessiner). */}
                 <div className="relative">
-                  <button type="button" onClick={() => setShowPlusMenu((v) => !v)}
+                  <button type="button" onClick={() => { if (!showPlusMenu) playInterfaceSound("menu"); setShowPlusMenu((v) => !v); }}
                     className="w-9 h-9 rounded-xl flex items-center justify-center transition-all active:scale-90"
                     style={{ background: C.high, color: C.cyan }} title={t("dm.more_tools")}>
                     <span className="material-symbols-outlined text-sm" style={{ transform: showPlusMenu ? "rotate(45deg)" : "none", transition: "transform 0.2s" }}>add</span>
