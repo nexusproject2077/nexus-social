@@ -1,3 +1,4 @@
+import { unlockInterfaceSounds, playInterfaceSound } from "@/lib/interfaceSounds";
 import {
   useState,
   useEffect,
@@ -1401,6 +1402,7 @@ export default function MessagesPage({ user }) {
   };
 
   const handleSendMessage = async (e) => {
+    unlockInterfaceSounds();
     e?.preventDefault();
     const text = messageContent.trim();
     if (!text && !pendingImage && !pendingAudio) return;
@@ -1428,6 +1430,7 @@ export default function MessagesPage({ user }) {
         });
         if (res.data) setMessages((p) => [...p, res.data]);
       }
+      if (selectedGroupId || selectedUserId) playInterfaceSound("send");
       setMessageContent("");
       setReplyingTo(null);
       setPendingImage(null);
