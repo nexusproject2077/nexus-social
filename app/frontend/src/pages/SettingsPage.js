@@ -1,3 +1,4 @@
+import { getInterfaceSounds, setInterfaceSounds, playInterfaceSound } from "@/lib/interfaceSounds";
 import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -229,6 +230,7 @@ function InputField({
 export default function SettingsPage({ user, setUser }) {
   const navigate = useNavigate();
   const { t, i18n } = useTranslation();
+  const [sounds, setSounds] = useState(getInterfaceSounds);
   const [activeSection, setActiveSection] = useState("account");
   const [settings, setSettings] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1064,6 +1066,9 @@ export default function SettingsPage({ user, setUser }) {
           onChange={() => {}}
           disabled
         />
+      </Card>
+      <Card>
+        <ToggleRow icon="volume_up" label="Sons d’interface" sublabel="Retours sonores subtils lors des interactions" checked={sounds} onChange={() => { const next = !sounds; setInterfaceSounds(next); setSounds(next); if (next) playInterfaceSound("tap"); }} />
       </Card>
       <Card>
         <CardHeader title={t("accent_color")} icon="palette" />
