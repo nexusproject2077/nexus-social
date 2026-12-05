@@ -1,3 +1,4 @@
+import { playInterfaceSound } from "@/lib/interfaceSounds";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useNavigate, useLocation, Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -293,7 +294,7 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
               <button
                 key={item.path}
                 data-testid={item.testId}
-                onClick={() => navigate(item.path)}
+                onClick={() => { if (!active) playInterfaceSound("tap"); navigate(item.path); }}
                 title={item.label}
                 className={`relative flex items-center py-2.5 rounded-xl transition-all duration-200 text-left ${sbExpanded ? "gap-4 px-4" : "justify-center px-0"}`}
                 style={{
@@ -539,7 +540,7 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
           } : {};
           return (
             <button key={item.path} data-testid={item.testId}
-              onClick={() => { if (isSearch && searchLpFired.current) { searchLpFired.current = false; return; } navigate(item.path); }}
+              onClick={() => { if (isSearch && searchLpFired.current) { searchLpFired.current = false; return; } if (!active) playInterfaceSound("tap"); navigate(item.path); }}
               {...lpProps}
               aria-label={item.label}
               className="flex items-center justify-center flex-1 h-full select-none" style={{ color: active ? "#f4f8ff" : "#71767b", touchAction: "manipulation" }}>
