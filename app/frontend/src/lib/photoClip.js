@@ -58,6 +58,7 @@ export async function renderPhotoClip(slides, settings, signal) {
       await context.resume();
       const bytes = await settings.audio.arrayBuffer();
       audio = await context.decodeAudioData(bytes);
+      if (settings.start >= audio.duration) throw new Error("Choisissez un début situé dans le fichier audio.");
       const output = context.createMediaStreamDestination();
       const gain = context.createGain();
       gain.gain.value = settings.volume;
@@ -81,7 +82,7 @@ export async function renderPhotoClip(slides, settings, signal) {
       recorder.onerror = () => reject(new Error("Échec de la création de la vidéo."));
       recorder.onstop = () => { signal.removeEventListener("abort", abort); resolve(new Blob(chunks, {type:mimeType.split(";")[0]})); };
       recorder.start();
-      if (source && settings.start < audio.duration) source.start(0, settings.start);
+      if (source) source.start(0, settings.start);
       const draw = now => {
         let elapsed = (now - start) / 1000;
         if (elapsed >= total) { recorder.stop(); return; }
