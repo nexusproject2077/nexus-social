@@ -1,3 +1,5 @@
+import PhotoClipEditor from "@/components/PhotoClipEditor";
+import { photoTypes, prepareSlides } from "@/lib/photoClip";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useParams, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -187,7 +189,7 @@ function CommentItem({ comment, currentUser, clipAuthorId, onDeleted }) {
   );
 }
 
-function ClipCard({ post, currentUser, isActive, index, registerVideo, onDelete, onCommentsOpenChange }) {
+function ClipCard({ post, currentUser, isActive, index, registerVideo, onDelete, onCommentsOpenChange, onNext }) {
   const { t } = useTranslation();
   const navigate  = useNavigate();
   const videoRef  = useRef(null);
@@ -632,7 +634,8 @@ function ClipCard({ post, currentUser, isActive, index, registerVideo, onDelete,
         // plus de bandes noires. Les vidéos paysage restent visibles en entier via
         // le bouton plein écran 16:9.
         className="w-full h-full object-cover"
-        loop
+        loop={!post.photo_clip || !onNext}
+        onEnded={post.photo_clip && isActive ? onNext : undefined}
         muted={muted}
         playsInline
         // MOBILE : ne PAS pré-charger les clips non actifs. Sans ça, tous les
@@ -989,6 +992,7 @@ export default function ClipsPage({ user, setUser }) {
   const [showComposer, setShowComposer] = useState(false); // caméra plein écran (création clip)
   // Écran de publication façon TikTok : on choisit le fichier, on prépare
   // l'aperçu, PUIS on publie (légende + audience) — pas d'upload immédiat.
+  const [photos, setPhotos] = useState(null);
   const [pendingClip, setPendingClip] = useState(null);     // { file, previewUrl }
   const [view, setView] = useState("immersive"); // "immersive" | "grid"
   const [hasMore, setHasMore] = useState(true);
@@ -1185,10 +1189,17 @@ export default function ClipsPage({ user, setUser }) {
 
   // Étape 1 — choix du fichier : on VALIDE puis on ouvre l'écran de publication
   // (aperçu + légende + audience). On N'UPLOADE PAS ici (façon TikTok).
-  const uploadClip = (e) => {
-    const file = e.target.files?.[0];
+  const uploadClip = async (e) => {
+    const files = Array.from(e.target.files || []);
+    const file = files[0];
     e.target.value = ""; // permet de re-sélectionner le même fichier
     if (!file) return;
+    if (files.every(item => photoTypes.includes(item.type))) {
+      if (files.length > 12) { toast.error("Choisissez au maximum 12 photos."); return; }
+      try { setPhotos(await prepareSlides(files)); } catch { toast.error("Impossible de préparer les photos."); }
+      return;
+    }
+    if (files.length > 1) { toast.error("Choisissez une vidéo seule ou plusieurs photos."); return; }
     if (!file.type.startsWith("video/")) {
       toast.error(t("clips.err_choose_video"));
       return;
@@ -1242,6 +1253,7 @@ export default function ClipsPage({ user, setUser }) {
         } catch { /* durée facultative */ }
         await axios.post(`${API}/clips/external`, {
           media_url: url,
+          photo_clip: pendingClip.photoClip,
           caption,
           eu_blocked: euBlocked,
           visibility,
@@ -1253,6 +1265,7 @@ export default function ClipsPage({ user, setUser }) {
       } else {
         const form = new FormData();
         form.append("file", file);
+        if (pendingClip.photoClip) form.append("photo_clip", JSON.stringify(pendingClip.photoClip));
         form.append("caption", caption);
         form.append("eu_blocked", euBlocked ? "true" : "false");
         form.append("visibility", visibility);
@@ -1288,18 +1301,19 @@ export default function ClipsPage({ user, setUser }) {
   // Bouton flottant d'upload (réutilisé dans l'état vide et l'état principal)
   // « + » = ouvre la caméra plein écran (composer). Appui LONG = import fichier.
   const openImport = () => fileInputRef.current?.click();
+  const photoEditor = photos && <PhotoClipEditor photos={photos} onClose={() => setPhotos(null)} onReady={(file, photoClip) => {setPhotos(null);setPendingClip({file,photoClip,previewUrl:URL.createObjectURL(file)});}} />;
   const uploadControls = (
     <>
       <input
         ref={fileInputRef}
         type="file"
-        accept="video/*"
+        accept="video/*,image/jpeg,image/png,image/webp" multiple
         className="hidden"
         onChange={uploadClip}
         data-testid="clip-file-input"
       />
       <button
-        onClick={() => setShowComposer(true)}
+        onClick={openImport}
         onContextMenu={(e) => { e.preventDefault(); openImport(); }}
         disabled={uploading}
         data-testid="upload-clip"
@@ -1317,6 +1331,8 @@ export default function ClipsPage({ user, setUser }) {
           <span className="material-symbols-outlined text-2xl">add</span>
         )}
       </button>
+      <button type="button" onClick={() => setShowComposer(true)} aria-label="Ouvrir la caméra" title="Ouvrir la caméra" className="fixed right-4 top-[calc(7.5rem_+_env(safe-area-inset-top))] z-50 grid h-10 w-10 place-items-center rounded-full bg-zinc-900 text-white"><span className="material-symbols-outlined">videocam</span></button>
+      {photoEditor}
       {showComposer && (
         <StoryComposer
           target="clip"
@@ -1395,14 +1411,7 @@ export default function ClipsPage({ user, setUser }) {
             {uploading ? `Publication… ${uploadProgress}%` : "Publier un clip"}
           </button>
         </div>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="video/*"
-          className="hidden"
-          onChange={uploadClip}
-          data-testid="clip-file-input"
-        />
+        {uploadControls}
       </Layout>
     );
   }
@@ -1441,7 +1450,7 @@ export default function ClipsPage({ user, setUser }) {
             <div key={clip.id} data-index={idx} className="w-full" style={{ height: "100dvh" }}>
               <ClipCard post={clip} currentUser={user} isActive={idx === activeIndex && !showComposer}
                 index={idx} registerVideo={registerVideo} onDelete={handleDeleteClip}
-                onCommentsOpenChange={setCommentsOpen} />
+                onCommentsOpenChange={setCommentsOpen} onNext={idx < clips.length - 1 ? () => goTo(idx + 1) : undefined} />
             </div>
           ))}
           {loadingMore && (
