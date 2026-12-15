@@ -10004,9 +10004,32 @@ async def clips_search(q: str, type: str = "top", skip: int = 0, limit: int = 20
     }
 
 
+def parse_photo_clip(value):
+    if value is None:
+        return None
+    try:
+        if isinstance(value, str):
+            if len(value) > 1024:
+                raise ValueError
+            value = json.loads(value)
+        durations = value['durations']
+        if not isinstance(durations, list) or not 1 <= len(durations) <= 12 or any(type(d) is not int or d not in (5,10,15,30) for d in durations) or sum(durations) > 120:
+            raise ValueError
+        transition, background = value['transition'], value['background']
+        if transition not in ('fade','slide','zoom','none') or background not in ('blur','solid'):
+            raise ValueError
+        volume, start = float(value['audio_volume']), float(value['audio_start'])
+        if not 0 <= volume <= 1 or not 0 <= start <= 86400 or type(value['has_audio']) is not bool:
+            raise ValueError
+        return dict(durations=durations, transition=transition, background=background, has_audio=value['has_audio'], audio_start=start, audio_volume=volume)
+    except (ValueError, KeyError, TypeError):
+        raise HTTPException(status_code=400, detail='Montage photo invalide.')
+
+
 @api_router.post("/clips", response_model=Post)
 async def create_clip(
     file: UploadFile = File(...),
+    photo_clip: Optional[str] = Form(None),
     caption: str = Form(""),
     eu_blocked: bool = Form(False),
     visibility: str = Form("public"),
@@ -10031,6 +10054,7 @@ async def create_clip(
     if not (file.content_type or "").startswith("video/"):
         raise HTTPException(status_code=400, detail="Le fichier doit être une vidéo")
 
+    montage = parse_photo_clip(photo_clip)
     contents = await file.read()
 
     # Modération auto : texte (légende) + NSFW sur des images échantillonnées de la vidéo.
@@ -10075,6 +10099,7 @@ async def create_clip(
         "author_is_verified": current_user.get("is_verified", False),
         "content": caption,
         "media_type": "video",
+        **({"photo_clip": montage} if montage else {}),
         "media_url": media_url,
         "likes_count": 0,
         "comments_count": 0,
@@ -10101,6 +10126,7 @@ async def create_clip(
 
 
 class ExternalClip(BaseModel):
+    photo_clip: Optional[dict] = None
     media_url: str                 # URL https de la vidéo (Firebase Storage / CDN)
     caption: str = ""
     eu_blocked: bool = False
@@ -10195,6 +10221,7 @@ async def create_clip_from_url(data: ExternalClip, current_user: dict = Depends(
         "author_is_verified": current_user.get("is_verified", False),
         "content": caption,
         "media_type": "video",
+        **({"photo_clip": parse_photo_clip(data.photo_clip)} if data.photo_clip is not None else {}),
         "media_url": url,
         "media_duration": data.duration,
         "likes_count": 0,

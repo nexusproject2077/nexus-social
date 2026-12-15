@@ -33,6 +33,7 @@ class PostCreate(BaseModel):
 
 
 class Post(BaseModel):
+    photo_clip: Optional[dict] = None
     model_config = ConfigDict(extra="ignore")
 
     @model_validator(mode="before")
