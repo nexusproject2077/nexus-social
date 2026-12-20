@@ -1,5 +1,15 @@
 const origin = "https://nexus-social.merickoken54.workers.dev";
 const api = "https://nexus-social-api-ts.merickoken54.workers.dev";
+const pages = new Map([
+  ["/a-propos", ["À propos de Nexus Social", "Découvrez Nexus Social, un réseau pour suivre l’actualité, trouver des sorties locales et échanger avec votre communauté."]],
+  ["/comment-ca-marche", ["Comment fonctionne Nexus Social", "Apprenez à utiliser le fil, publier un clip, découvrir les sorties près de chez vous et échanger avec vos amis."]],
+  ["/guides", ["Guides Nexus Social", "Retrouvez les guides pour prendre en main votre compte, les publications, les Clips et les sorties locales."]],
+  ["/faq", ["Questions fréquentes sur Nexus Social", "Trouvez les réponses aux questions courantes sur le compte, les fonctionnalités et la confidentialité de Nexus Social."]],
+  ["/mentions-legales", ["Mentions légales de Nexus Social", "Consultez les informations sur l’éditeur de Nexus Social, son hébergement et les moyens de le contacter."]],
+  ["/confidentialite", ["Politique de confidentialité de Nexus Social", "Découvrez comment Nexus Social traite vos données personnelles et comment exercer vos droits."]],
+  ["/cgu", ["Conditions générales d’utilisation de Nexus Social", "Consultez les conditions du service, les règles de publication et le fonctionnement de la modération."]],
+  ["/cookies", ["Cookies et traceurs sur Nexus Social", "Découvrez quels traceurs sont utilisés, à quelles fins et comment modifier vos préférences de consentement."]],
+]);
 
 export default {
   async fetch(request, env) {
@@ -8,8 +18,11 @@ export default {
     if (!response.headers.get("content-type")?.includes("text/html")) return response;
     const match = url.pathname.match(/^\/(post|profile|profil|clips|nexus-clips)\/([^/]+)\/?$/);
     const canonical = origin + url.pathname.replace(/\/$/, "") + (url.pathname === "/" ? "/" : "");
-    let title, description, image, graph;
-    let indexable = url.pathname === "/" || ["/a-propos", "/comment-ca-marche", "/guides", "/faq", "/mentions-legales", "/confidentialite", "/cgu", "/cookies"].includes(url.pathname);
+    const path = url.pathname.replace(/\/$/, "") || "/";
+    const metadata = pages.get(path);
+    let [title, description] = metadata || [];
+    let image, graph;
+    let indexable = path === "/" || Boolean(metadata);
     if (match) {
       const isClip = match[1] === "clips" || match[1] === "nexus-clips";
       const isPost = isClip || match[1] === "post";
