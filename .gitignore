@@ -91,3 +91,10 @@ android-sdk/ -e
 wrangler-*.log
 .wrangler/
 .dev.vars
+
+# Local deployment copies. The React source lives in app/frontend.
+/frontend-deploy/*
+!/frontend-deploy/frontend/
+/frontend-deploy/frontend/*
+!/frontend-deploy/frontend/seo-worker.mjs
+!/frontend-deploy/frontend/wrangler.jsonc

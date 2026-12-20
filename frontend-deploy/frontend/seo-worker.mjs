@@ -14,6 +14,13 @@ const pages = new Map([
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === "/sitemap.xml" && ["GET", "HEAD"].includes(request.method)) {
+      const entries = ["/", ...pages.keys()].map(path => `  <url><loc>${origin}${path}</loc></url>`).join("\n");
+      const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</urlset>\n`;
+      return new Response(request.method === "HEAD" ? null : sitemap, {
+        headers: { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "no-cache, must-revalidate" },
+      });
+    }
     const response = await env.ASSETS.fetch(request);
     if (!response.headers.get("content-type")?.includes("text/html")) return response;
     const match = url.pathname.match(/^\/(post|profile|profil|clips|nexus-clips)\/([^/]+)\/?$/);
