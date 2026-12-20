@@ -1,13 +1,62 @@
 <!doctype html>
-<html lang="en">
+<html lang="fr">
     <head>
         <meta charset="utf-8" />
-        <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content" />
+        <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
         <meta name="theme-color" content="#0b1326" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-        <meta name="description" content="A product of Meriç" />
+        <meta name="description" content="Rejoignez Nexus Social, le réseau social tout-en-un : suivez l'actualité, découvrez les sorties locales près de chez vous et échangez avec vos amis." />
+        <meta name="author" content="Meriç" />
+        <link rel="canonical" href="https://nexus-social.merickoken54.workers.dev/" />
+        <meta property="og:title" content="Nexus Social — Réseau social, sorties locales et actualités en direct" />
+        <meta property="og:description" content="Rejoignez Nexus Social, le réseau social tout-en-un : suivez l'actualité, découvrez les sorties locales près de chez vous et échangez avec vos amis." />
+        <meta property="og:image" content="https://nexus-social.merickoken54.workers.dev/logo512.png" />
+        <meta property="og:url" content="https://nexus-social.merickoken54.workers.dev/" />
+        <meta property="og:type" content="website" />
+        <meta property="og:locale" content="fr_FR" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content="Nexus Social — Réseau social, sorties locales et actualités en direct" />
+        <meta name="twitter:description" content="Rejoignez Nexus Social, le réseau social tout-en-un : suivez l'actualité, découvrez les sorties locales près de chez vous et échangez avec vos amis." />
+        <meta name="twitter:image" content="https://nexus-social.merickoken54.workers.dev/logo512.png" />
+        <script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "Organization",
+      "@id": "https://nexus-social.merickoken54.workers.dev/#organization",
+      "name": "Nexus Social",
+      "url": "https://nexus-social.merickoken54.workers.dev/",
+      "logo": "https://nexus-social.merickoken54.workers.dev/logo512.png"
+    },
+    {
+      "@type": "WebApplication",
+      "@id": "https://nexus-social.merickoken54.workers.dev/#application",
+      "name": "Nexus Social",
+      "url": "https://nexus-social.merickoken54.workers.dev/",
+      "description": "Rejoignez Nexus Social, le réseau social tout-en-un : suivez l'actualité, découvrez les sorties locales près de chez vous et échangez avec vos amis.",
+      "applicationCategory": "SocialNetworkingApplication",
+      "operatingSystem": "Web",
+      "inLanguage": "fr",
+      "publisher": {
+        "@id": "https://nexus-social.merickoken54.workers.dev/#organization"
+      }
+    },
+    {
+      "@type": "WebSite",
+      "@id": "https://nexus-social.merickoken54.workers.dev/#website",
+      "name": "Nexus Social",
+      "url": "https://nexus-social.merickoken54.workers.dev/",
+      "inLanguage": "fr",
+      "publisher": {
+        "@id": "https://nexus-social.merickoken54.workers.dev/#organization"
+      }
+    }
+  ]
+}
+        </script>
         <!-- Validation de propriété du site Google AdSense (aucune pub chargée ici) -->
         <meta name="google-adsense-account" content="ca-pub-5825303311354202" />
         <meta name="apple-mobile-web-app-title" content="Nexus" />
@@ -27,11 +76,11 @@
       work correctly both with client-side routing and a non-root public URL.
       Learn how to configure a non-root public URL by running `npm run build`.
     -->
-        <title>Nexus Social</title>
+        <title>Nexus Social — Réseau social, sorties locales et actualités en direct</title>
         <!-- Preconnect : ouvre DNS/TLS vers l'API et les polices dès l'analyse du
              HTML → premier appel réseau plus rapide (temps de chargement). -->
-        <link rel="preconnect" href="https://nexus-social-4k3v.onrender.com" crossorigin />
-        <link rel="dns-prefetch" href="https://nexus-social-4k3v.onrender.com" />
+        <link rel="preconnect" href="https://nexus-social-api-ts.merickoken54.workers.dev" crossorigin />
+        <link rel="dns-prefetch" href="https://nexus-social-api-ts.merickoken54.workers.dev" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
         <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Inter:wght@300;400;500;600&display=swap" rel="stylesheet"/>
@@ -41,7 +90,7 @@
         <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Rounded:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap" rel="stylesheet"/>
     </head>
     <body>
-        <noscript>You need to enable JavaScript to run this app.</noscript>
+        <noscript>Activez JavaScript pour ouvrir Nexus Social.</noscript>
         <div id="root"></div>
         <!--
       This HTML file is a template.
@@ -135,10 +184,8 @@
                     }),
                     (e.__SV = 1));
             })(document, window.posthog || []);
-            posthog.init("phc_yJW1VjHGGwmCbbrtczfqqNxgBDbhlhOWcdzcIJEOTFE", {
-                api_host: "https://us.i.posthog.com",
-                person_profiles: "identified_only", // or 'always' to create profiles for anonymous users as well
-            });
+            // Le SDK reste inactif tant que CookieConsent ne reçoit pas un
+            // consentement explicite. Aucun script PostHog n'est alors chargé.
         </script>
     </body>
 </html>

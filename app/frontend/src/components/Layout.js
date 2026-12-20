@@ -5,20 +5,35 @@ import axios from "axios";
 import { API } from "@/App";
 import { toast } from "sonner";
 import CallManager from "@/components/CallManager";
-import LiveScores from "@/components/LiveScores";
+import DesktopWidgets from "@/components/DesktopWidgets";
+import useMediaQuery from "@/lib/useMediaQuery";
 
-export default function Layout({ children, user, setUser, onCreatePost, compact, hideMobileChrome, hideMobileHeader, bottomNav }) {
+export default function Layout({ children, user, setUser, onCreatePost, compact, hideMobileChrome, hideMobileHeader, bottomNav, profileColumn }) {
   const navigate = useNavigate();
   const location = useLocation();
   const { t, i18n } = useTranslation();
   const searchLpTimer = useRef(null);   // appui long sur la Loupe (nav mobile)
   const searchLpFired = useRef(false);
   const [suggestedUsers, setSuggestedUsers] = useState([]);
-  const [trending, setTrending] = useState([]);
+  const desktop = useMediaQuery("(min-width: 1024px)");
+  const isFeed = location.pathname === "/feed" || location.pathname === "/";
+  const [headerHidden, setHeaderHidden] = useState(false);
+  useEffect(() => {
+    setHeaderHidden(false);
+    if (!isFeed || hideMobileChrome || hideMobileHeader) return;
+    let previous = Math.max(0, window.scrollY);
+    const onScroll = () => {
+      const current = Math.max(0, window.scrollY);
+      if (current <= 40 || current < previous) setHeaderHidden(false);
+      else if (current > previous) setHeaderHidden(true);
+      previous = current;
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, [isFeed, hideMobileChrome, hideMobileHeader]);
   // Sidebar PC : repliée par défaut (pictogrammes seuls), se déploie au survol.
   const [sbExpanded, setSbExpanded] = useState(false);
   // En-tête mobile masqué au scroll vers le bas (page d'accueil), réaffiché au scroll vers le haut.
-  const [headerHidden, setHeaderHidden] = useState(false);
   // Onglets de fil (Pour vous / Abonnements) déplacés dans le header mobile.
   const [feedTab, setFeedTab] = useState(() => localStorage.getItem("nexus_feedtab") || "foryou");
   const selectFeed = (key) => {
@@ -51,7 +66,7 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
   }, [i18n]);
 
   useEffect(() => {
-    if (compact) return;
+    if (compact || !desktop) return;
     axios
       .get(`${API}/users/search?q=`)
       .then((res) => {
@@ -60,13 +75,7 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
       })
       .catch(() => {});
 
-    axios
-      .get(`${API}/trending/hashtags?limit=5`)
-      .then((res) => {
-        setTrending(Array.isArray(res.data?.trending) ? res.data.trending : []);
-      })
-      .catch(() => setTrending([]));
-  }, [user.id, compact]);
+  }, [user.id, compact, desktop]);
 
   // Connexion WebSocket temps réel (notifications + messages en direct + appels).
   // Reconnexion automatique avec backoff : sans elle, la moindre coupure (mise en
@@ -152,7 +161,8 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
     return `${n}`;
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await axios.post(API + "/users/me/sessions/logout", null, {timeout:3000}).catch(() => {});
     localStorage.removeItem("token");
     if (setUser) setUser(null);
     navigate("/auth");
@@ -213,20 +223,6 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
     return () => document.documentElement.classList.remove("hide-scroll");
   }, [location.pathname]);
 
-  // Masque l'en-tête mobile quand on descend, le réaffiche quand on remonte
-  // (uniquement sur la page d'accueil).
-  useEffect(() => {
-    if (location.pathname !== "/feed" && location.pathname !== "/") { setHeaderHidden(false); return; }
-    let lastY = window.scrollY;
-    const onScroll = () => {
-      const y = window.scrollY;
-      if (y > lastY && y > 60) setHeaderHidden(true);       // scroll ↓ → masque
-      else if (y < lastY - 4) setHeaderHidden(false);       // scroll ↑ → affiche
-      lastY = y;
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
-  }, [location.pathname]);
 
   const badgeFor = (path) =>
     path === "/messages" ? badges.messages
@@ -251,27 +247,35 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
     { icon: "search",         label: t("search"),        path: "/search",               testId: "nav-search" },
     { icon: "notifications",  label: t("notifications"), path: "/notifications",        testId: "nav-notifications" },
     { icon: "mail",           label: t("messages"),      path: "/messages",             testId: "nav-messages" },
-    { icon: "account_circle", label: t("profile"),       path: `/profil/${user.id}`,    testId: "nav-profile" },
+    { icon: "account_circle", label: t("profile"),       path: "/profil",    testId: "nav-profile" },
     { icon: "bookmark",       label: t("nav.saved"),      path: "/enregistres",          testId: "nav-saved" },
     { icon: "workspace_premium", label: "Premium",       path: "/premium",              testId: "nav-premium" },
     { icon: "settings",       label: t("settings.title"),      path: "/settings",             testId: "nav-settings" },
   ];
 
   return (
-    <div style={{ backgroundColor: "#0b1326", color: "#dae2fd" }}
-      className={`${hideMobileChrome ? "h-[100dvh] overflow-hidden lg:h-auto lg:overflow-visible lg:min-h-screen" : "min-h-screen"} font-body`}>
+    <div style={{ backgroundColor: "#000", color: "#f5f5f5" }}
+      className={`${hideMobileChrome ? "h-[100dvh] overflow-hidden md:h-auto md:overflow-visible md:min-h-screen" : "min-h-screen"} font-body`}>
+
+      {/* Sur téléphone uniquement, l'interface reste volontairement en portrait.
+          Les tablettes conservent leur layout latéral, même en paysage. */}
+      <div className="nexus-portrait-lock" role="status" aria-live="polite">
+        <span className="material-symbols-outlined">screen_rotation</span>
+        <strong>Tourne ton téléphone</strong>
+        <span>Utilise Nexus Social en mode portrait.</span>
+      </div>
 
       {/* ===== Desktop Left Sidebar (repliée → pictos seuls ; survol → pictos+noms) ===== */}
       <aside
         onMouseEnter={() => setSbExpanded(true)}
         onMouseLeave={() => setSbExpanded(false)}
-        className={`no-scrollbar fixed left-0 top-0 h-screen z-[60] hidden lg:flex flex-col py-4 gap-2 select-none overflow-y-auto overscroll-contain transition-[width] duration-200 ease-out ${sbExpanded ? "w-64 px-4 shadow-2xl" : "w-20 px-2"}`}
-        style={{ backgroundColor: "#0b1326", borderRight: "1px solid rgba(255,255,255,0.04)" }}
+        className={`no-scrollbar fixed left-0 top-0 h-screen z-[60] hidden md:flex flex-col py-4 gap-2 select-none overflow-y-auto overscroll-contain transition-[width] duration-200 ease-out ${sbExpanded ? "w-64 px-4 shadow-2xl" : "w-20 px-2"}`}
+        style={{ backgroundColor: "#000" }}
       >
         {/* Logo : « NEXUS » déployé, « N » replié */}
         <div
           className={`font-headline font-black tracking-tighter mb-2 bg-clip-text whitespace-nowrap flex-shrink-0 ${sbExpanded ? "text-2xl px-4" : "text-2xl text-center"}`}
-          style={{ background: "linear-gradient(90deg,var(--nexus-accent),#3b82f6)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}
+          style={{ color: "#f5f5f5" }}
         >
           {sbExpanded ? "NEXUS" : "N"}
         </div>
@@ -328,12 +332,12 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
         <div className={`mt-auto pt-2 flex-shrink-0 ${sbExpanded ? "px-2" : ""}`}>
           <div className={`flex items-center ${sbExpanded ? "gap-3" : "justify-center"}`}>
             {user.profile_pic ? (
-              <img src={user.profile_pic} alt="Profile" className="w-10 h-10 rounded-full object-cover cursor-pointer flex-shrink-0" onClick={() => navigate(`/profil/${user.id}`)} />
+              <img src={user.profile_pic} alt="Profile" className="w-10 h-10 rounded-full object-cover cursor-pointer flex-shrink-0" onClick={() => navigate("/profil")} />
             ) : (
               <div
                 className="w-10 h-10 rounded-full flex items-center justify-center font-bold text-sm cursor-pointer flex-shrink-0"
-                style={{ background: "linear-gradient(135deg, var(--nexus-accent), #3b82f6)", color: "#00363e" }}
-                onClick={() => navigate(`/profil/${user.id}`)}
+                style={{ background: "#f5f5f5", color: "#050505" }}
+                onClick={() => navigate("/profil")}
               >
                 {user.username[0].toUpperCase()}
               </div>
@@ -351,44 +355,16 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
       </aside>
 
       {/* ===== Desktop Right Sidebar (hidden when compact) ===== */}
-      {!compact && (
+      {!compact && desktop && (
         <aside
           className="fixed right-0 top-0 h-screen w-80 z-40 hidden lg:flex flex-col py-8 px-6 gap-8 overflow-y-auto"
-          style={{ backgroundColor: "#0b1326", borderLeft: "1px solid rgba(255,255,255,0.04)" }}
+          style={{ backgroundColor: "#000" }}
         >
-          {/* Scores de foot en direct — tout en haut de la colonne. Optionnel :
-              masqué si l'utilisateur a désactivé les scores. */}
-          {(user?.show_sports !== false || user?.show_mma !== false) && <LiveScores variant="sidebar" setUser={setUser} />}
-
-          {/* Trending — carte au fond gris très sombre (façon X) */}
-          <section className="rounded-2xl p-5" style={{ background: "#111827", border: "1px solid rgba(255,255,255,0.05)" }}>
-            <h2 className="font-headline font-bold text-lg mb-5 tracking-tight" style={{ color: "#dae2fd" }}>{t("trending")}</h2>
-            <div className="space-y-5">
-              {trending.length === 0 ? (
-                <p className="text-xs" style={{ color: "#859397" }}>
-                  Aucune tendance pour l'instant. Publiez avec des #hashtags pour lancer les tendances !
-                </p>
-              ) : (
-                trending.map((t, i) => (
-                  <button
-                    key={t.normalized || t.tag}
-                    onClick={() => navigate(`/search?q=${encodeURIComponent(t.tag)}`)}
-                    className="group cursor-pointer block w-full text-left"
-                  >
-                    <p className="text-[10px] uppercase tracking-widest font-bold mb-1" style={{ color: "#859397" }}>
-                      {i + 1} • Tendance
-                    </p>
-                    <h3 className="text-sm font-bold transition-colors group-hover:text-cyan-400" style={{ color: "#dae2fd" }}>{t.tag}</h3>
-                    <p className="text-xs mt-1" style={{ color: "#859397" }}>{formatCount(t.post_count)} posts</p>
-                  </button>
-                ))
-              )}
-            </div>
-          </section>
+          <DesktopWidgets key={user.id} user={user} setUser={setUser} />
 
           {/* Suggested Users — même carte (cohérence avec Tendances) */}
           {suggestedUsers.length > 0 && (
-            <section className="rounded-2xl p-5" style={{ background: "#111827", border: "1px solid rgba(255,255,255,0.05)" }}>
+            <section className="rounded-2xl p-5" style={{ background: "#0a0a0a", border: "1px solid rgba(255,255,255,0.1)" }}>
               <h2 className="font-headline font-bold text-lg mb-5 tracking-tight" style={{ color: "#dae2fd" }}>{t("suggestions")}</h2>
               <div className="space-y-4">
                 {suggestedUsers.map((u) => (
@@ -421,9 +397,9 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
               <Link to="/comment-ca-marche" className="hover:text-slate-400">{t("nav.how")}</Link>
               <Link to="/guides" className="hover:text-slate-400">{t("nav.guides")}</Link>
               <Link to="/faq" className="hover:text-slate-400">{t("nav.faq")}</Link>
-              <a href={`${API}/legal/terms-of-service`} target="_blank" rel="noopener noreferrer" className="hover:text-slate-400">{t("nav.terms")}</a>
-              <a href={`${API}/legal/privacy-policy`} target="_blank" rel="noopener noreferrer" className="hover:text-slate-400">{t("nav.privacy")}</a>
-              <a href={`${API}/legal/cookie-policy`} target="_blank" rel="noopener noreferrer" className="hover:text-slate-400">{t("nav.cookies")}</a>
+              <a href="/cgu" target="_blank" rel="noopener noreferrer" className="hover:text-slate-400">{t("nav.terms")}</a>
+              <a href="/confidentialite" target="_blank" rel="noopener noreferrer" className="hover:text-slate-400">{t("nav.privacy")}</a>
+              <a href="/cookies" target="_blank" rel="noopener noreferrer" className="hover:text-slate-400">{t("nav.cookies")}</a>
               <span>{t("nav.copyright")}</span>
             </div>
           </footer>
@@ -433,24 +409,23 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
       {/* ===== Mobile Header ===== */}
       {!hideMobileChrome && !hideMobileHeader && (
       <header
-        className="lg:hidden fixed top-0 left-0 right-0 z-50 flex flex-col select-none transition-transform duration-300 pt-safe"
-        style={{ backgroundColor: "rgba(11,19,38,0.85)", backdropFilter: "blur(20px)", transform: headerHidden ? "translateY(-100%)" : "translateY(0)" }}
+        className={`nexus-safe-inline md:hidden fixed top-0 left-0 right-0 z-50 flex flex-col select-none pt-safe transition-transform duration-200 ease-out motion-reduce:transition-none ${isFeed && headerHidden ? "-translate-y-full" : "translate-y-0"}`}
+        style={{ backgroundColor: "rgba(0,0,0,0.92)", backdropFilter: "blur(20px)", overflow: "visible" }}
       >
         {/* Ligne 1 : « Nexus Social » centré, cloche de notifications à droite
             (comme avant). Pas de trait de séparation. */}
-        <div className="relative h-14 flex items-center justify-center px-4">
+        <div className="relative flex min-h-[3.5rem] items-center justify-center overflow-visible px-4">
           <div
             className="font-headline font-black text-lg tracking-tighter bg-clip-text"
             style={{ background: "linear-gradient(90deg,var(--nexus-accent),#3b82f6)", WebkitBackgroundClip: "text", WebkitTextFillColor: "transparent" }}
           >
             Nexus Social
           </div>
-          <button className="absolute right-4 top-1/2 -translate-y-1/2" style={{ color: "#859397" }} onClick={() => navigate("/notifications")} data-testid="nav-notifications-mobile">
-            <span className="relative material-symbols-outlined">notifications
+          <button className="absolute right-4 top-1/2 grid h-11 w-11 -translate-y-1/2 place-items-center overflow-visible" style={{ color: "#859397" }} onClick={() => navigate("/notifications")} aria-label={t("notifications")} data-testid="nav-notifications-mobile">
+            <span className="material-symbols-outlined">notifications</span>
               {badges.notifications > 0 && (
-                <span className="absolute -top-1.5 -right-1.5"><CountBadge count={badges.notifications} /></span>
+                <span className="absolute right-0 top-0.5 z-10"><CountBadge count={badges.notifications} /></span>
               )}
-            </span>
           </button>
         </div>
 
@@ -486,8 +461,8 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
       {/* ===== Main Content ===== */}
       {/* lg:ml-20 = largeur de la sidebar repliée (pas de chevauchement ; la
           sidebar déployée passe au-dessus au survol). */}
-      <main className={`ml-0 lg:ml-20 ${compact ? "" : "lg:mr-80"} ${hideMobileChrome ? "min-h-[100dvh] lg:min-h-screen" : "min-h-screen"} ${hideMobileChrome ? "pt-0 pb-0" : (hideMobileHeader ? "pt-0 pb-20" : ((location.pathname === "/feed" || location.pathname === "/") ? "pt-[calc(5.5rem_+_env(safe-area-inset-top))] pb-20" : "pt-[calc(3.5rem_+_env(safe-area-inset-top))] pb-20"))} lg:pt-0 lg:pb-0`}>
-        {children}
+      <main className={`ml-0 md:ml-20 ${compact ? "" : "lg:mr-80"} ${hideMobileChrome ? "min-h-[100dvh] md:min-h-screen" : "min-h-screen"} ${hideMobileChrome ? "pt-0 pb-0" : (hideMobileHeader ? "pt-0 pb-20" : ((location.pathname === "/feed" || location.pathname === "/") ? "pt-[calc(5.5rem_+_env(safe-area-inset-top))] pb-20" : "pt-[calc(3.5rem_+_env(safe-area-inset-top))] pb-20"))} md:pt-0 md:pb-0`}>
+        <div className={hideMobileChrome ? (bottomNav ? "nexus-safe-page" : "") : "nexus-safe-page"}>{profileColumn ? <div className="mx-auto min-h-screen w-full max-w-[650px] bg-black">{children}</div> : children}</div>
       </main>
 
       {/* ===== Mobile Bottom Nav ===== */}
@@ -496,14 +471,14 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
       {(!hideMobileChrome || bottomNav) && (
       <>
       <nav
-        className="mobile-bottom-nav lg:hidden fixed bottom-0 left-0 w-full z-50 flex justify-around items-center px-4 select-none"
+        className="mobile-bottom-nav md:hidden fixed bottom-0 inset-x-0 z-50 flex justify-around items-center px-4 select-none"
         style={{
           // Hauteur = 4rem de contenu + zone sûre iOS (indicateur d'accueil) :
           // les icônes ne tombent plus dans la zone de geste du bas. Sur les
           // appareils sans encoche (safe-area = 0), reste exactement 4rem.
-          height: "calc(4rem + env(safe-area-inset-bottom))",
-          paddingBottom: "env(safe-area-inset-bottom)",
-          backgroundColor: "rgba(11,19,38,0.92)", backdropFilter: "blur(20px)", borderTop: "1px solid rgba(255,255,255,0.05)",
+          height: "calc(4rem + var(--nexus-safe-bottom))",
+          paddingBottom: "var(--nexus-safe-bottom)",
+          backgroundColor: "rgba(0,0,0,0.94)", backdropFilter: "blur(20px)", borderTop: "1px solid rgba(255,255,255,0.08)",
         }}
       >
         {/* Le bouton « + » n'est plus au centre : il flotte en bas à droite (FAB,
@@ -514,7 +489,7 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
           { icon: "play_circle",    path: "/nexus-clips",        label: "Nexus Clips",  testId: "nav-clips" },
           { icon: "mail",           path: "/messages",           label: t("messages"),  testId: "nav-messages" },
           { icon: "search",         path: "/search",             label: t("search"),    testId: "nav-search-mobile" },
-          { icon: "account_circle", path: `/profil/${user.id}`,  label: t("profile"),   testId: "nav-profile" },
+          { icon: "account_circle", path: "/profil",  label: t("profile"),   testId: "nav-profile" },
         ].map((item) => {
           const active = isActive(item.path);
           const isSearch = item.icon === "search";
@@ -555,8 +530,8 @@ export default function Layout({ children, user, setUser, onCreatePost, compact,
         <button
           data-testid="fab-create-post"
           onClick={handleCreatePost}
-          className="lg:hidden fixed right-4 z-[55] w-14 h-14 rounded-full flex items-center justify-center transition-transform active:scale-95"
-          style={{ bottom: "calc(5rem + env(safe-area-inset-bottom))", background: "linear-gradient(135deg,var(--nexus-accent),#3b82f6)", color: "#00363e", boxShadow: "0 6px 18px rgba(34,211,238,0.4)" }}
+          className="md:hidden fixed right-4 z-[55] w-14 h-14 rounded-full flex items-center justify-center transition-transform active:scale-95"
+          style={{ bottom: "calc(5rem + var(--nexus-safe-bottom))", background: "linear-gradient(135deg,var(--nexus-accent),#3b82f6)", color: "#00363e", boxShadow: "0 6px 18px rgba(34,211,238,0.4)" }}
           aria-label={t("create_post")}
         >
           <span className="material-symbols-outlined text-2xl">add</span>

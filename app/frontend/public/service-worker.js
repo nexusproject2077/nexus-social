@@ -9,7 +9,9 @@
 // PURGE les anciens caches à l'activation pour réparer les navigateurs touchés.
 
 // Version : incrémenter pour forcer les navigateurs à mettre à jour le SW.
-const SW_VERSION = 'nexus-push-2';
+// v3 force les installations encore bloquées sur l'ancien app shell à se
+// réactiver et purger leurs caches après les refontes du compositeur.
+const SW_VERSION = 'nexus-push-3';
 
 self.addEventListener('install', () => {
   // Pas de précache. On prend la main tout de suite.

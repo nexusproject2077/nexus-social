@@ -1,3 +1,8 @@
+import { hashtagPath } from "./HashtagText";
+import WidgetPreferences from "./WidgetPreferences";
+import ExtraSport, { extraSports } from "./ExtraSport";
+import { useWidgetPreferences, sports } from "@/lib/widgetPreferences";
+import useWeatherLocation from "@/hooks/useWeatherLocation";
 // WidgetStack — pile de widgets « Smart Stack » (façon iOS) en haut du feed MOBILE.
 // Foot / MMA / Tendances dans un emplacement de taille fixe. Balayage vertical +
 // points indicateurs + rotation intelligente. Appui long (2 s) → mode Édition
@@ -7,34 +12,34 @@ import { useState, useEffect, useRef, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import axios from "axios";
 import { API } from "@/App";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import MatchCenter from "@/components/MatchCenter";
+import MmaFightCenter from "@/components/MmaFightCenter";
 import { useSheetDismiss } from "@/hooks/useDraggableSheet";
-import { MatchCard, MmaCard, WweCard, displayMatches, isUclMatch } from "@/components/LiveScores";
+import { MatchCard, MmaCard, WweCard, StandingsModal, displayMatches, formatKickoff, isUclMatch } from "@/components/LiveScores";
 import { fetchWweEvents } from "@/lib/wweClient";
 import { getTodayMinutes, syncScreenTime } from "@/lib/screenTime";
-import { fetchLiveScoresFromEspn, searchTeamsFromEspn, resolveTeamIdByName } from "@/lib/espnClient";
+import { fetchLiveScoresFromEspn, searchTeamsFromEspn, teamFavoriteKey } from "@/lib/espnClient";
 import Flag from "@/components/Flags";
 import PremiumModal from "@/components/PremiumModal";
 
 const NEON = "#4ade80";
 const STACK_H = 150;
-const ROW_H = 54;
+const SCORE_SLIDE_SIZE = 2;
+const intoScoreSlides = (items) => Array.from({ length: Math.ceil(items.length / SCORE_SLIDE_SIZE) }, (_, index) => items.slice(index * SCORE_SLIDE_SIZE, (index + 1) * SCORE_SLIDE_SIZE));
 const WIDGETS = {
   football: { label: "Football", icon: "sports_soccer", color: NEON },
   mma: { label: "MMA / UFC", icon: "sports_mma", color: "#ef4444" },
   wwe: { label: "WWE", icon: "sports_kabaddi", color: "#e11d48" },
   trends: { label: "Tendances", icon: "trending_up", color: "#22d3ee" },
   weather: { label: "Météo", icon: "partly_cloudy_day", color: "#fbbf24" },
-  finance: { label: "Finance", icon: "monitoring", color: "#a78bfa" },
+  finance: { label: "Finance", icon: "monitoring", color: "#e5e5e5" },
   screentime: { label: "Temps d'écran", icon: "hourglass_top", color: "#34d399" },
   // Widgets exclusifs Premium (affichés en teaser verrouillé aux non-abonnés).
   profile_views: { label: "Visites du profil", icon: "visibility", color: "#f472b6", premium: true },
   ai_analytics: { label: "AI Analytics", icon: "auto_graph", color: "#22d3ee", premium: true },
-  astro_lifestyle: { label: "Astro Néon", icon: "auto_awesome", color: "#a78bfa", premium: true },
+  astro_lifestyle: { label: "Astro", icon: "auto_awesome", color: "#e5e5e5", premium: true },
 };
-const DEFAULT_ORDER = ["trends", "screentime", "weather", "finance", "football", "mma", "wwe",
-  "profile_views", "ai_analytics", "astro_lifestyle"];
 
 // Signes astro (widget Astro Néon).
 const ASTRO_SIGNS = [
@@ -195,170 +200,31 @@ function WeatherIcon({ cond, isDay = true, size = 56 }) {
   }
 }
 
+const mobileWeatherCondition = (code) => {
+  if ([0, 1].includes(code)) return "clear";
+  if ([2].includes(code)) return "partly";
+  if ([3].includes(code)) return "cloudy";
+  if ([45, 48].includes(code)) return "fog";
+  if ([51, 53, 55, 56, 57].includes(code)) return "drizzle";
+  if ([61, 63, 65, 66, 67, 80, 81, 82].includes(code)) return "rain";
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return "snow";
+  if ([95, 96, 99].includes(code)) return "storm";
+  return "cloudy";
+};
+const mobileWeatherLabel = (code) => ({ 0: "Ensoleillé", 1: "Plutôt ensoleillé", 2: "Partiellement nuageux", 3: "Nuageux", 45: "Brouillard", 48: "Brouillard", 51: "Bruine", 53: "Bruine", 55: "Bruine", 61: "Pluie faible", 63: "Pluie", 65: "Forte pluie", 71: "Neige", 80: "Averses", 95: "Orage" }[code] || "Conditions météo");
+const normalizeMobileWeather = (payload, location) => {
+  const raw = payload?.weather || payload;
+  const current = raw?.current || raw?.current_weather;
+  if (!current) return null;
+  const code = Number(current.weather_code ?? current.weathercode);
+  const temp = current.temperature_2m ?? current.temperature;
+  if (!Number.isFinite(Number(temp))) return null;
+  return { temp: Math.round(Number(temp)), feels_like: Number.isFinite(Number(current.apparent_temperature)) ? Math.round(Number(current.apparent_temperature)) : null, humidity: Number.isFinite(Number(current.relative_humidity_2m)) ? Math.round(Number(current.relative_humidity_2m)) : null, cond: mobileWeatherCondition(code), label: mobileWeatherLabel(code), is_day: current.is_day !== 0, location: location || "Ma position" };
+};
+const fetchMobileOpenMeteo = (lat, lon) => fetch(`https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day&timezone=auto`).then((r) => r.ok ? r.json() : null);
+
 // ─────────────────────────── Éditeur (bottom sheet) ───────────────────────────
-function StackEditor({ order, smartRotate, onChange, onClose }) {
-  const { t } = useTranslation();
-  const [list, setList] = useState(order);
-  const [smart, setSmart] = useState(smartRotate);
-  const [drag, setDrag] = useState(null);        // { index, hover, dy }
-  const [swiped, setSwiped] = useState(null);    // id dont la suppression est révélée
-  const dragRef = useRef(null);
-  // Poignée manipulable : glisser la feuille vers le bas pour la refermer.
-  const dismiss = useSheetDismiss({ onClose });
-  const removed = Object.keys(WIDGETS).filter((id) => !list.includes(id));
-
-  // Verrou du défilement de l'arrière-plan tant que la modale est ouverte
-  // (empêche le feed de bouger quand on scrolle dans la feuille).
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.body.style.overflow = prev || "unset"; };
-  }, []);
-
-  const commit = (next) => { setList(next); onChange({ order: next }); };
-
-  // Drag & Drop vertical (pointer) via la poignée.
-  const startDrag = (i, e) => {
-    e.preventDefault();
-    const startY = e.clientY;
-    dragRef.current = { index: i, hover: i };
-    setDrag({ index: i, hover: i, dy: 0 });
-    const move = (ev) => {
-      const dy = ev.clientY - startY;
-      const hover = Math.max(0, Math.min(list.length - 1, i + Math.round(dy / ROW_H)));
-      dragRef.current.hover = hover;
-      setDrag({ index: i, hover, dy });
-    };
-    const up = () => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      const d = dragRef.current; setDrag(null); dragRef.current = null;
-      if (d && d.index !== d.hover) {
-        const next = [...list];
-        const [it] = next.splice(d.index, 1);
-        next.splice(d.hover, 0, it);
-        commit(next);
-      }
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-  };
-
-  const rowTransform = (i) => {
-    if (!drag) return "translateY(0)";
-    if (i === drag.index) return `translateY(${drag.dy}px)`;
-    if (drag.index < drag.hover && i > drag.index && i <= drag.hover) return `translateY(-${ROW_H}px)`;
-    if (drag.index > drag.hover && i < drag.index && i >= drag.hover) return `translateY(${ROW_H}px)`;
-    return "translateY(0)";
-  };
-
-  // Swipe-to-delete (horizontal) sur le corps de la ligne.
-  const sw = useRef({ id: null, x: 0 });
-  const onRowTouchStart = (id, e) => { sw.current = { id, x: e.touches[0].clientX }; };
-  const onRowTouchMove = (id, e) => {
-    const dx = e.touches[0].clientX - sw.current.x;
-    if (dx < -30) setSwiped(id);
-    else if (dx > 20) setSwiped((s) => (s === id ? null : s));
-  };
-
-  const remove = (id) => { setSwiped(null); commit(list.filter((x) => x !== id)); };
-  const add = (id) => commit([...list, id]);
-  const toggleSmart = () => { const v = !smart; setSmart(v); onChange({ smart_rotate: v }); };
-
-  return (
-    <div className="fixed inset-0 z-[80] flex items-end justify-center"
-      style={{ background: "rgba(2,6,20,0.82)" }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full sm:max-w-md rounded-t-3xl px-5 overflow-y-auto overscroll-contain no-scrollbar"
-        onTouchMove={(e) => e.stopPropagation()}
-        style={{ background: "#0d1424", border: "1px solid rgba(255,255,255,0.08)", maxHeight: "85vh", WebkitOverflowScrolling: "touch", paddingTop: "calc(env(safe-area-inset-top,0px) + 2rem)", paddingBottom: "calc(env(safe-area-inset-bottom,0px) + 1rem)", animation: "clipSheetUp 0.28s cubic-bezier(0.22,1,0.36,1)", ...dismiss.sheetStyle }}>
-        {/* Poignée manipulable (glisser vers le bas pour fermer) */}
-        <div {...dismiss.handleProps} className="-mt-2 -mx-5 pt-2 pb-3 flex justify-center">
-          <div className="w-10 h-1.5 rounded-full" style={{ background: `${NEON}88` }} />
-        </div>
-        <h3 className="text-white font-black text-lg mb-1">{t("stack.edit_title")}</h3>
-        <p className="text-xs mb-4" style={{ color: "#859397" }}>{t("stack.edit_hint")}</p>
-
-        {/* Rotation intelligente */}
-        <button onClick={toggleSmart}
-          className="w-full flex items-center justify-between gap-3 px-4 py-3 rounded-2xl mb-4"
-          style={{ background: smart ? NEON + "14" : "#1a2234" }}>
-          <div className="flex items-center gap-3">
-            <span className="material-symbols-outlined" style={{ color: smart ? NEON : "#8b96a8" }}>auto_mode</span>
-            <div className="text-left">
-              <p className="text-sm font-bold text-white">{t("stack.smart_rotate")}</p>
-              <p className="text-[11px]" style={{ color: "#859397" }}>{t("stack.smart_rotate_hint")}</p>
-            </div>
-          </div>
-          <span className="relative flex-shrink-0" style={{ width: 42, height: 24, borderRadius: 999, background: smart ? NEON : "#333d52", transition: "background 0.2s" }}>
-            <span className="absolute top-0.5 rounded-full bg-white" style={{ width: 20, height: 20, left: smart ? 20 : 2, transition: "left 0.2s" }} />
-          </span>
-        </button>
-
-        {/* Liste réordonnable */}
-        <div className="relative" style={{ height: list.length * ROW_H }}>
-          {list.map((id, i) => {
-            const w = WIDGETS[id];
-            const dragging = drag && drag.index === i;
-            const isSwiped = swiped === id;
-            return (
-              <div key={id} className="absolute left-0 right-0" style={{ top: i * ROW_H, height: ROW_H, transform: rowTransform(i), transition: dragging ? "none" : "transform 0.18s ease", zIndex: dragging ? 5 : 1 }}>
-                {/* Bouton supprimer (révélé au swipe) */}
-                <button onClick={() => remove(id)} aria-label={t("stack.remove")}
-                  className="absolute right-0 top-1 bottom-1 flex items-center justify-center rounded-2xl"
-                  style={{ width: 64, background: "#f87171", color: "#2a0808" }}>
-                  <span className="material-symbols-outlined">delete</span>
-                </button>
-                {/* Corps de la ligne */}
-                <div className="absolute inset-x-0 top-1 bottom-1 flex items-center gap-3 px-3 rounded-2xl"
-                  style={{ background: dragging ? "#232c40" : "#1a2234", boxShadow: dragging ? "0 8px 22px rgba(0,0,0,0.5)" : "none", transform: `translateX(${isSwiped ? -72 : 0}px)`, transition: "transform 0.2s ease, background 0.15s" }}
-                  onTouchStart={(e) => onRowTouchStart(id, e)} onTouchMove={(e) => onRowTouchMove(id, e)}
-                  onClick={() => isSwiped && setSwiped(null)}>
-                  <span onPointerDown={(e) => startDrag(i, e)} className="flex-shrink-0 touch-none cursor-grab active:cursor-grabbing" style={{ color: "#5b6577" }} aria-label={t("stack.move")}>
-                    <span className="material-symbols-outlined">drag_indicator</span>
-                  </span>
-                  <span className="material-symbols-outlined" style={{ color: w.color }}>{w.icon}</span>
-                  <span className="text-sm font-bold text-white flex-1">{t("widgets." + id)}</span>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Widgets retirés (à ré-ajouter) */}
-        {removed.length > 0 && (
-          <div className="mt-3">
-            <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "#6b7686" }}>{t("stack.add")}</p>
-            <div className="flex flex-wrap gap-2">
-              {removed.map((id) => (
-                <button key={id} onClick={() => add(id)}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold"
-                  style={{ background: "#1a2234", color: "#c7d0e0", border: "1px solid rgba(255,255,255,0.08)" }}>
-                  <span className="material-symbols-outlined text-base" style={{ color: WIDGETS[id].color }}>{WIDGETS[id].icon}</span>
-                  {t("widgets." + id)}
-                  <span className="material-symbols-outlined text-base">add</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* La sélection des cryptos (« Actifs suivis ») a été déplacée dans la
-            modale contextuelle du widget Finance (bouton « … ») pour alléger cet
-            écran de gestion générale. */}
-
-        <button onClick={onClose} className="w-full mt-5 py-3 rounded-2xl font-black text-sm" style={{ background: `linear-gradient(135deg,${NEON},#22d3ee)`, color: "#04250f" }}>
-          Terminé
-        </button>
-      </div>
-    </div>
-  );
-}
-
-// ─────────────── Personnalisation par widget (bottom sheet « ... ») ────────────
-// Ouvert par les 3 points d'un widget : formulaire adapté au widget actif
-// (ligues pour le Foot, cryptos pour la Finance, ville pour la Météo).
-function WidgetConfig({ widgetId, favL, favT, financeAssets, weatherCity, onSaveFav, onSaveFinance, onSaveCity, onToggleTeam, onClose }) {
+function WidgetConfig({ widgetId, favL, favT, financeAssets, onSaveFav, onSaveFinance, onToggleTeam, onClose }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   // Verrou du défilement de l'arrière-plan pendant que la feuille est ouverte.
@@ -369,10 +235,6 @@ function WidgetConfig({ widgetId, favL, favT, financeAssets, weatherCity, onSave
   }, []);
   const [leagues, setLeagues] = useState(() => new Set(favL));                 // Foot
   const [assets, setAssets] = useState(() => (financeAssets || []).slice());   // Finance
-  const [q, setQ] = useState(weatherCity?.name || "");                          // Météo
-  const [results, setResults] = useState([]);
-  const [searching, setSearching] = useState(false);
-  const [picked, setPicked] = useState(weatherCity || null);
   const [teamQ, setTeamQ] = useState("");                                       // Recherche d'équipe (Foot)
   const [teamResults, setTeamResults] = useState([]);
   const [teamSearching, setTeamSearching] = useState(false);
@@ -382,22 +244,6 @@ function WidgetConfig({ widgetId, favL, favT, financeAssets, weatherCity, onSave
 
   const toggleSection = (key) => setOpenSections((p) => { const n = new Set(p); n.has(key) ? n.delete(key) : n.add(key); return n; });
 
-  // Résout les IDs ESPN EXACTS des sélections nationales via l'annuaire (garantis
-  // justes) ; l'id de secours prend le relais si la sélection n'y figure pas.
-  useEffect(() => {
-    if (widgetId !== "football") return;
-    let alive = true;
-    (async () => {
-      const nats = FOOT_SECTIONS.flatMap((s) => s.nations);
-      const out = {};
-      for (const n of nats) {
-        const id = await resolveTeamIdByName(n.aliases).catch(() => null);
-        if (id) out[n.key] = id;
-      }
-      if (alive && Object.keys(out).length) setNatIds((prev) => ({ ...prev, ...out }));
-    })();
-    return () => { alive = false; };
-  }, [widgetId]);
 
   const toggleLeague = (id) => setLeagues((p) => { const n = new Set(p); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const toggleAsset = (id) => setAssets((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
@@ -416,25 +262,11 @@ function WidgetConfig({ widgetId, favL, favT, financeAssets, weatherCity, onSave
     return () => { alive = false; clearTimeout(t); };
   }, [teamQ, widgetId]);
 
-  const searchCity = async () => {
-    const term = q.trim();
-    if (term.length < 2) return;
-    setSearching(true);
-    try {
-      // Géocodage keyless Open-Meteo (fetch brut : ne pas fuiter notre jeton).
-      const r = await fetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(term)}&count=6&language=fr&format=json`);
-      const d = await r.json();
-      setResults(Array.isArray(d.results) ? d.results : []);
-    } catch { setResults([]); }
-    setSearching(false);
-  };
-
   const save = async () => {
     setBusy(true);
     try {
       if (widgetId === "football") await onSaveFav([...leagues]);
       else if (widgetId === "finance") { if (assets.length) await onSaveFinance(assets); }
-      else if (widgetId === "weather") await onSaveCity(picked);
     } finally { setBusy(false); onClose(); }
   };
 
@@ -444,7 +276,7 @@ function WidgetConfig({ widgetId, favL, favT, financeAssets, weatherCity, onSave
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className="w-full sm:max-w-md rounded-t-3xl p-5 overflow-y-auto overscroll-contain no-scrollbar"
         onTouchMove={(e) => e.stopPropagation()}
-        style={{ background: "#0d1424", border: "1px solid rgba(255,255,255,0.08)", maxHeight: "85vh", WebkitOverflowScrolling: "touch", paddingBottom: "calc(env(safe-area-inset-bottom,0px) + 1rem)", animation: "clipSheetUp 0.28s cubic-bezier(0.22,1,0.36,1)" }}>
+        style={{ background: "#050505", border: "1px solid rgba(255,255,255,0.08)", maxHeight: "85vh", WebkitOverflowScrolling: "touch", paddingBottom: "calc(env(safe-area-inset-bottom,0px) + 1rem)", animation: "clipSheetUp 0.28s cubic-bezier(0.22,1,0.36,1)" }}>
         <div className="w-10 h-1 rounded-full mx-auto mb-4" style={{ background: "rgba(255,255,255,0.22)" }} />
         <div className="flex items-center gap-2 mb-4">
           <span className="material-symbols-outlined" style={{ color: WIDGETS[widgetId]?.color }}>{WIDGETS[widgetId]?.icon}</span>
@@ -529,7 +361,7 @@ function WidgetConfig({ widgetId, favL, favT, financeAssets, weatherCity, onSave
                         return (
                           <button key={id} onClick={() => toggleLeague(id)}
                             className="w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl"
-                            style={{ background: on ? NEON + "14" : "#1a2234" }}>
+                            style={{ background: on ? NEON + "14" : "#121212" }}>
                             <span className="text-sm font-semibold" style={{ color: on ? "#eaf7ee" : "#c7d0e0" }}>{name}</span>
                             <Switch on={on} />
                           </button>
@@ -544,7 +376,7 @@ function WidgetConfig({ widgetId, favL, favT, financeAssets, weatherCity, onSave
                         return (
                           <button key={nt.key} onClick={() => onToggleTeam?.(id)}
                             className="w-full flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl"
-                            style={{ background: on ? NEON + "14" : "#1a2234" }}>
+                            style={{ background: on ? NEON + "14" : "#121212" }}>
                             <span className="flex items-center gap-2 min-w-0">
                               <span className="material-symbols-outlined flex-shrink-0" style={{ fontSize: 16, color: on ? NEON : "#6b7686" }}>flag</span>
                               <span className="text-sm font-semibold truncate" style={{ color: on ? "#eaf7ee" : "#c7d0e0" }}>{nt.label}</span>
@@ -569,44 +401,12 @@ function WidgetConfig({ widgetId, favL, favT, financeAssets, weatherCity, onSave
               return (
                 <button key={id} onClick={() => toggleAsset(id)}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold"
-                  style={{ background: on ? "#a78bfa22" : "#1a2234", color: on ? "#c4b5fd" : "#8b96a8", border: `1px solid ${on ? "#a78bfa66" : "rgba(255,255,255,0.08)"}` }}>
+                  style={{ background: on ? "#e5e5e520" : "#121212", color: on ? "#f5f5f5" : "#a3a3a3", border: `1px solid ${on ? "#e5e5e566" : "rgba(255,255,255,0.08)"}` }}>
                   <span className="material-symbols-outlined text-base">{on ? "check_circle" : "radio_button_unchecked"}</span>
                   {a.symbol}
                 </button>
               );
             })}
-          </div>
-        )}
-
-        {/* Météo : changer de ville (ou revenir à la localisation auto) */}
-        {widgetId === "weather" && (
-          <div>
-            <div className="flex gap-2">
-              <input value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && searchCity()}
-                placeholder={t("stack.search_city")}
-                className="flex-1 px-4 py-2.5 rounded-2xl text-sm text-white outline-none"
-                style={{ background: "#1a2234", border: "1px solid rgba(255,255,255,0.08)" }} />
-              <button onClick={searchCity} className="px-4 rounded-2xl font-bold text-sm" style={{ background: "#232c40", color: "#c7d0e0" }}>
-                <span className="material-symbols-outlined">search</span>
-              </button>
-            </div>
-            {picked && (
-              <div className="mt-3 flex items-center gap-2 px-3 py-2 rounded-2xl" style={{ background: "#fbbf2414" }}>
-                <span className="material-symbols-outlined" style={{ color: "#fbbf24", fontSize: 18 }}>location_on</span>
-                <span className="text-sm font-bold text-white flex-1">{picked.name}</span>
-                <button onClick={() => { setPicked(null); setResults([]); setQ(""); }} className="text-xs font-bold" style={{ color: "#8b96a8" }}>{t("stack.auto_location")}</button>
-              </div>
-            )}
-            <div className="mt-2 max-h-[34vh] overflow-y-auto no-scrollbar">
-              {searching && <p className="text-xs py-2" style={{ color: "#6b7686" }}>{t("stack.searching")}</p>}
-              {results.map((r) => (
-                <button key={`${r.id}`} onClick={() => { setPicked({ name: [r.name, r.admin1, r.country_code].filter(Boolean).join(", "), lat: r.latitude, lon: r.longitude }); setResults([]); }}
-                  className="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-left" style={{ color: "#dae2fd" }}>
-                  <span className="material-symbols-outlined text-base" style={{ color: "#6b7686" }}>place</span>
-                  <span className="text-sm truncate">{[r.name, r.admin1, r.country_code].filter(Boolean).join(", ")}</span>
-                </button>
-              ))}
-            </div>
           </div>
         )}
 
@@ -621,19 +421,34 @@ function WidgetConfig({ widgetId, favL, favT, financeAssets, weatherCity, onSave
 }
 
 // ─────────────────────────────── Pile principale ──────────────────────────────
-export default function WidgetStack({ user, setUser }) {
+function MobileOutings({ city, active }) {
+  const [events, setEvents] = useState(null);
+  useEffect(() => {
+    if (!active) return;
+    const controller = new AbortController();
+    axios.get(API + "/events", { params: { city }, signal: controller.signal }).then(({data}) => {
+      if (!controller.signal.aborted) setEvents(Array.isArray(data) ? data.slice(0, 2) : []);
+    }).catch(() => { if (!controller.signal.aborted) setEvents([]); });
+    return () => controller.abort();
+  }, [active, city]);
+  return <div className="h-full space-y-2 px-4 py-2 pr-6">
+    <div className="flex items-center justify-between text-xs"><b>Sorties</b><Link to="/sorties" className="text-cyan-300">Voir tout</Link></div>
+    {events?.length ? events.map((event) => <Link key={event.id} to={"/sorties/" + encodeURIComponent(event.id)} className="block truncate rounded-xl border border-white/10 px-2 py-1 text-xs">{event.title}<span className="block truncate text-zinc-400">{event.venue_name}</span></Link>) : <p className="text-xs text-zinc-400">{events ? "Aucune sortie disponible." : "Chargement…"}</p>}
+  </div>;
+}
+
+export default function WidgetStack({ user }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const showFoot = user?.show_sports !== false;
-  const showMma = user?.show_mma !== false;
-  const cfg = user?.widget_stack_config || {};
+  const preferences = useWidgetPreferences(user);
+  const cfg = preferences.state;
   const smartRotate = cfg.smart_rotate !== false;
-  const configOrder = (Array.isArray(cfg.order) && cfg.order.length) ? cfg.order : DEFAULT_ORDER;
-  // WWE est un sport à part : dès qu'il est dans la pile, on le charge même si
-  // le sport MMA/combat est masqué (sinon le widget « disparaît »).
+  const activeSports = preferences.sportOrder.filter((id) => !preferences.sportsHidden.includes(id));
+  const configOrder = preferences.widgetOrder.filter((id) => !preferences.widgetsHidden.includes(id)).flatMap((id) => id === "sports" ? activeSports : [id]);
+  const showFoot = configOrder.includes("football");
+  const showMma = configOrder.includes("mma");
   const wantWwe = configOrder.includes("wwe");
   const financeAssets = (Array.isArray(cfg.finance_assets) && cfg.finance_assets.length) ? cfg.finance_assets : DEFAULT_FINANCE_ASSETS;
-  const weatherCity = (cfg.weather_city && typeof cfg.weather_city === "object") ? cfg.weather_city : null;
 
   const [matches, setMatches] = useState([]);
   const [favL, setFavL] = useState(() => new Set());
@@ -644,6 +459,7 @@ export default function WidgetStack({ user, setUser }) {
   const [screenMin, setScreenMin] = useState(() => getTodayMinutes());
   const [flashing, setFlashing] = useState({});
   const [openMatch, setOpenMatch] = useState(null);
+  const [showStandings, setShowStandings] = useState(false);
   const [active, setActive] = useState(0);
   const [editing, setEditing] = useState(false);
   const [configWidget, setConfigWidget] = useState(null);  // id du widget en cours de personnalisation
@@ -659,10 +475,9 @@ export default function WidgetStack({ user, setUser }) {
   const load = useCallback(() => {
     // Scores : ESPN DIRECT (navigateur) car ESPN bloque l'IP Cloud Run (403).
     // Favoris : backend (/livescores renvoie aussi les favoris de l'utilisateur).
-    const favP = axios.get(`${API}/livescores`).then((r) => r.data || {}).catch(() => ({}));
+    const favP = (showFoot || showMma) ? axios.get(`${API}/livescores`).then((r) => r.data || {}).catch(() => ({})) : Promise.resolve({});
     const espnP = fetchLiveScoresFromEspn({ foot: showFoot, mma: showMma }).catch(() => []);
-    // WWE via TheSportsDB (gratuit) — sport "wwe", distinct du MMA.
-    const wweP = (showMma || wantWwe) ? fetchWweEvents().catch(() => []) : Promise.resolve([]);
+    const wweP = wantWwe ? fetchWweEvents().catch(() => []) : Promise.resolve([]);
     Promise.all([favP, espnP, wweP]).then(([d, espn, wwe]) => {
       const backendItems = Array.isArray(d.matches) ? d.matches : [];
       const base = espn.length ? espn : backendItems; // ESPN direct prioritaire
@@ -684,8 +499,11 @@ export default function WidgetStack({ user, setUser }) {
     });
   }, [showFoot, showMma, wantWwe]);
 
+  const wantTrends = configOrder.includes("trends");
   useEffect(() => {
-    axios.get(`${API}/trending/hashtags?limit=6`).then((r) => setTrends(Array.isArray(r.data?.trending) ? r.data.trending : [])).catch(() => {});
+    const refreshTrends = () => { if (wantTrends) axios.get(`${API}/trending/hashtags?limit=6`).then((r) => setTrends(Array.isArray(r.data?.trending) ? r.data.trending : [])).catch(() => {}); };
+    refreshTrends();
+    if (wantTrends) window.addEventListener("nexus-post-changed", refreshTrends);
     let alive = true, timer = null;
     const tick = () => {
       if (!alive) return;
@@ -696,31 +514,36 @@ export default function WidgetStack({ user, setUser }) {
     tick();
     const onVis = () => { if (document.visibilityState === "visible") { clearTimeout(timer); tick(); } };
     document.addEventListener("visibilitychange", onVis);
-    return () => { alive = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVis); };
-  }, [load]);
+    return () => { alive = false; clearTimeout(timer); window.removeEventListener("nexus-post-changed", refreshTrends); document.removeEventListener("visibilitychange", onVis); };
+  }, [load, wantTrends]);
 
   useEffect(() => { hasLiveRef.current = matches.some((m) => m.state === "in"); }, [matches]);
 
-  // Météo : ville choisie par l'utilisateur si définie, sinon géoloc du navigateur.
-  // GET /weather (rafraîchi toutes les 10 min).
   const wantWeather = configOrder.includes("weather");
-  const cityKey = weatherCity ? `${weatherCity.lat},${weatherCity.lon}` : "";
+  const { location: { lat: weatherLat, lon: weatherLon, city: weatherCity }, ready: weatherReady, refresh } = useWeatherLocation(user?.id);
   useEffect(() => {
-    if (!wantWeather) return;
+    if (!wantWeather || !weatherReady) return;
     let alive = true;
-    const fetchW = (lat, lon) => {
+    const fetchW = async (lat, lon, location) => {
+      // Même repli que la météo PC : l'affichage mobile ne dépend plus d'une
+      // réponse du backend pour transformer les données Open-Meteo.
       axios.get(`${API}/weather`, { params: { lat, lon } })
-        .then((r) => { if (alive) setWeather(r.data?.weather || null); }).catch(() => {});
+        .then(async (r) => {
+          const normalized = normalizeMobileWeather(r.data, location);
+          if (normalized) { if (alive) setWeather(normalized); return; }
+          const fallback = await fetchMobileOpenMeteo(lat, lon);
+          if (alive) setWeather(normalizeMobileWeather(fallback, location));
+        })
+        .catch(async () => {
+          const fallback = await fetchMobileOpenMeteo(lat, lon).catch(() => null);
+          if (alive) setWeather(normalizeMobileWeather(fallback, location));
+        });
     };
-    const opts = { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 };
-    const run = () => {
-      if (weatherCity) fetchW(weatherCity.lat, weatherCity.lon);            // ville forcée
-      else if (navigator.geolocation) navigator.geolocation.getCurrentPosition((p) => fetchW(p.coords.latitude, p.coords.longitude), () => {}, opts);
-    };
+    const run = () => fetchW(weatherLat, weatherLon);
     run();
     const iv = setInterval(run, 600000);
     return () => { alive = false; clearInterval(iv); };
-  }, [wantWeather, cityKey]);
+  }, [wantWeather, weatherLat, weatherLon, weatherReady]);
 
   // Finance : cours crypto en direct (CoinGecko via backend), rafraîchi 60 s.
   const wantFinance = configOrder.includes("finance");
@@ -776,29 +599,13 @@ export default function WidgetStack({ user, setUser }) {
     axios.post(`${API}/users/me/sports-favorites/toggle`, { kind, id }).catch(() => load());
   };
 
-  // Persistance de la config (optimiste + PUT).
-  const applyConfig = (patch) => {
-    setUser?.((prev) => {
-      if (!prev) return prev;
-      const cur = prev.widget_stack_config || { smart_rotate: true, order: DEFAULT_ORDER };
-      return { ...prev, widget_stack_config: {
-        smart_rotate: patch.smart_rotate ?? (cur.smart_rotate !== false),
-        order: patch.order ?? (cur.order || DEFAULT_ORDER),
-        finance_assets: patch.finance_assets ?? (cur.finance_assets || DEFAULT_FINANCE_ASSETS),
-        weather_city: "weather_city" in patch ? patch.weather_city : (cur.weather_city ?? null),
-      } };
-    });
-    axios.put(`${API}/users/me/widget-stack`, patch).catch(() => {});
-  };
-
   // Sauvegardes déclenchées par le bouton « ... » de chaque widget.
   const saveLeagues = async (leagues) => {
     setFavL(new Set(leagues));
     try { await axios.put(`${API}/users/me/sports-favorites`, { leagues, teams: Array.from(favT) }); }
     finally { load(); }
   };
-  const saveFinance = (list) => applyConfig({ finance_assets: list });
-  const saveCity = (city) => applyConfig({ weather_city: city });
+  const saveFinance = (list) => preferences.save({ finance_assets: list });
 
   // Repli DÉMO (opt-in) quand le sport réel est vide → permet de tester le widget.
   const demoOn = demoScoresOn();
@@ -806,11 +613,15 @@ export default function WidgetStack({ user, setUser }) {
   const footItems = footBase.length ? footBase : (demoOn ? DEMO_FOOT : []);
   const mmaBase = displayMatches(matches.filter((m) => m.sport === "mma"), favL, favT);
   const mmaItems = mmaBase.length ? mmaBase : (demoOn ? DEMO_MMA : []);
+  // Toutes les rencontres restent dans le DOM : le défilement horizontal les
+  // rend accessibles deux par deux, sans pagination ni compteur artificiel.
+  const footSlides = intoScoreSlides(footItems);
+  const mmaSlides = intoScoreSlides(mmaItems);
   // WWE : direct d'abord, puis à venir, puis terminés (le tri vient déjà du client).
   const wweItems = matches.filter((m) => m.sport === "wwe");
-  const isFavLive = (m) => m.state === "in" && (favL.has(m.league_slug) || favT.has(m.home_id) || favT.has(m.away_id));
+  const isFavLive = (m) => m.state === "in" && (favL.has(m.league_slug) || favT.has(m.home_id) || favT.has(m.away_id) || favT.has(teamFavoriteKey(m.home)) || favT.has(teamFavoriteKey(m.away)));
   // Pré-match « à surveiller » : favori OU Ligue 1, qui débute dans moins de 2 h.
-  const isFavOrL1 = (m) => favL.has(m.league_slug) || favT.has(m.home_id) || favT.has(m.away_id) || m.league_slug === "fra.1";
+  const isFavOrL1 = (m) => favL.has(m.league_slug) || favT.has(m.home_id) || favT.has(m.away_id) || favT.has(teamFavoriteKey(m.home)) || favT.has(teamFavoriteKey(m.away)) || m.league_slug === "fra.1";
   const startsWithin2h = (m) => { const t = new Date(m.date).getTime(); return Number.isFinite(t) && (t - Date.now()) <= 2 * 3600 * 1000 && (t - Date.now()) >= -15 * 60 * 1000; };
   const imminentFavPre = footItems.some((m) => m.state === "pre" && isFavOrL1(m) && startsWithin2h(m));
   // Soirée Champions League : pastille contextuelle affichée uniquement quand un
@@ -818,23 +629,23 @@ export default function WidgetStack({ user, setUser }) {
   const uclSoon = (m) => { const t = new Date(m.date).getTime(); return Number.isFinite(t) && (t - Date.now()) <= 6 * 3600 * 1000 && (t - Date.now()) >= -150 * 60 * 1000; };
   const uclMatchday = footItems.some((m) => isUclMatch(m) && (m.state === "in" || uclSoon(m)));
   const financeSwing = finance.some((a) => Math.abs(a.change_24h || 0) >= 5);
-  const avail = { football: showFoot && footItems.length > 0, mma: showMma && mmaItems.length > 0, wwe: wantWwe, weather: !!weather, finance: finance.length > 0, screentime: true, trends: true,
+  // La carte météo doit rester accessible même si la permission arrive après
+  // le rendu (ou est refusée) : elle explique alors clairement quoi faire.
+  const avail = { football: showFoot, mma: showMma, outings: true, wwe: wantWwe, weather: wantWeather, finance: finance.length > 0, screentime: true, trends: true,
     // Widgets Premium : toujours affichés (verrouillés = teaser d'abonnement).
     profile_views: true, ai_analytics: true, astro_lifestyle: true };
-  const pages = configOrder.filter((id) => avail[id]);
+  const pages = configOrder.filter((id) => avail[id] || extraSports[id]);
 
   // Rotation intelligente.
   const pagesRef = useRef(pages);
+  const activeRef = useRef(active);
   const urgentRef = useRef(null);
   const smartRef = useRef(smartRotate);
   const manualUntilRef = useRef(0);
   const rotateAtRef = useRef(Date.now());
-  const initRef = useRef(false);
-  const mountedAtRef = useRef(Date.now());
-  const wantWeatherRef = useRef(wantWeather);
   pagesRef.current = pages;
+  activeRef.current = active;
   smartRef.current = smartRotate;
-  wantWeatherRef.current = wantWeather;
   // Urgence (rotation forcée) : direct favori foot > combat MMA en cours >
   // secousse crypto (±5 % sur 24 h) > pré-match favori/Ligue 1 imminent (< 2 h).
   let urgent = null;
@@ -853,19 +664,6 @@ export default function WidgetStack({ user, setUser }) {
       if (Date.now() < manualUntilRef.current) return;
       const u = urgentRef.current;
       if (u && ps.includes(u)) { setActive(ps.indexOf(u)); rotateAtRef.current = Date.now(); return; }
-      if (!initRef.current) {
-        const hour = new Date().getHours();
-        const morning = hour >= 6 && hour < 10;
-        // Le matin (6 h–10 h) sans direct favori : la météo passe par défaut. Si
-        // la géoloc n'a pas encore répondu, on patiente jusqu'à 5 s avant d'ouvrir.
-        if (morning && wantWeatherRef.current && !ps.includes("weather") && Date.now() - mountedAtRef.current < 5000) return;
-        initRef.current = true;
-        let dflt = ps.indexOf("trends");
-        if (morning && ps.includes("weather")) dflt = ps.indexOf("weather");
-        setActive(dflt >= 0 ? dflt : 0);
-        rotateAtRef.current = Date.now();
-        return;
-      }
       if (Date.now() - rotateAtRef.current >= 10000) {
         rotateAtRef.current = Date.now();
         setActive((a) => (a + 1) % ps.length);
@@ -876,7 +674,7 @@ export default function WidgetStack({ user, setUser }) {
 
   const idx = Math.min(active, Math.max(0, pages.length - 1));
 
-  // Gestes : swipe vertical (changer de widget) + appui long 2 s (mode Édition).
+  // Gestes : swipe vertical (changer de widget) et appui long 2 s (mode Édition).
   // FIX iOS/Android : les écouteurs tactiles de React sont PASSIFS par défaut →
   // e.preventDefault() y est ignoré et la PAGE défile derrière la pile. On attache
   // donc des écouteurs NATIFS non passifs ({ passive:false }) sur le conteneur
@@ -915,7 +713,8 @@ export default function WidgetStack({ user, setUser }) {
       const ct = e.changedTouches[0];
       const dy = (ct?.clientY ?? touch.current.y) - touch.current.y;
       const dx = (ct?.clientX ?? touch.current.x) - touch.current.x;
-      if (Math.abs(dy) < 30 || Math.abs(dx) > Math.abs(dy)) return; // vrai swipe vertical
+      if (Math.abs(dx) > Math.abs(dy)) return;
+      if (Math.abs(dy) < 30) return; // vrai swipe vertical
       manualUntilRef.current = Date.now() + 15000;
       const n = pagesRef.current.length;
       setActive((a) => Math.max(0, Math.min(n - 1, a + (dy < 0 ? 1 : -1))));
@@ -942,7 +741,7 @@ export default function WidgetStack({ user, setUser }) {
   // Clic sur « ... » : ouvre la personnalisation du widget (ligues/cryptos/ville).
   // Pour les widgets sans réglage propre (tendances, MMA, temps d'écran), on
   // ouvre le mode Édition global de la pile.
-  const CONFIGURABLE = { football: 1, finance: 1, weather: 1 };
+  const CONFIGURABLE = { football: 1, finance: 1 };
   const openWidgetMenu = (id) => {
     // La personnalisation des cryptos (widget Finance) est réservée aux abonnés
     // Premium → sinon on ouvre le paywall Stripe.
@@ -950,7 +749,7 @@ export default function WidgetStack({ user, setUser }) {
     if (CONFIGURABLE[id]) setConfigWidget(id); else setEditing(true);
   };
 
-  const PageHeader = ({ id, badge = null }) => {
+  const PageHeader = ({ id, badge = null, action = null }) => {
     const w = WIDGETS[id];
     return (
       <div className="flex items-center justify-between mb-1.5 px-0.5">
@@ -959,18 +758,20 @@ export default function WidgetStack({ user, setUser }) {
           <span className="text-[11px] font-black uppercase tracking-wider" style={{ color: "#8b96a8" }}>{t("widgets." + id)}</span>
           {badge}
         </div>
-        <button onClick={() => openWidgetMenu(id)} aria-label={t("stack.customize_widget")}
+        <div className="flex items-center gap-1">{action}<button onClick={() => openWidgetMenu(id)} aria-label={t("stack.customize_widget")}
           className="flex items-center justify-center -m-1 p-1 rounded-lg active:scale-90 transition-transform">
           <span className="material-symbols-outlined" style={{ color: "#6b7686", fontSize: 16 }} title={t("stack.customize")}>more_horiz</span>
-        </button>
+        </button></div>
       </div>
     );
   };
 
   const pageNode = (id) => {
+    if (extraSports[id]) return <div className="flex h-full flex-col gap-2 px-3 pb-3 pt-2"><h3 className="pr-4 text-[11px] font-black uppercase tracking-wider text-zinc-400">{sports[id]}</h3>{pages[idx] === id && <ExtraSport sport={id} compact />}</div>;
+    if (id === "outings") return <MobileOutings city={cfg.weather_city?.name?.split(",")[0] || "Troyes"} active={pages[idx] === id} />;
     if (id === "football") return (
-      <div className="h-full flex flex-col pl-3 py-2.5">
-        <div className="pr-3"><PageHeader id="football" badge={uclMatchday ? (
+      <div className="h-full flex flex-col px-3 py-2.5">
+        <div className="pr-3"><PageHeader id="football" action={<button type="button" onClick={() => setShowStandings(true)} className="flex h-7 w-7 items-center justify-center rounded-lg active:scale-90 transition-transform" style={{ color: NEON, background: "rgba(74,222,128,0.10)" }} aria-label="Voir les classements"><span className="material-symbols-outlined" style={{ fontSize: 17 }}>leaderboard</span></button>} badge={uclMatchday ? (
           <span className="inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 flex-shrink-0"
             style={{ background: "rgba(31,111,235,0.16)", border: "1px solid rgba(88,145,255,0.45)" }}
             title={t("livescores.ucl_matchday")}>
@@ -980,30 +781,30 @@ export default function WidgetStack({ user, setUser }) {
             <span className="text-[9px] font-black uppercase tracking-wide" style={{ color: "#a9c4ff" }}>{t("livescores.ucl_matchday")}</span>
           </span>
         ) : null} /></div>
-        <div className="flex-1 flex gap-2 overflow-x-auto no-scrollbar items-center" style={{ scrollSnapType: "x mandatory", paddingRight: 16 }}>
-          {footItems.map((m) => (
-            <div key={m.id} className="flex-shrink-0" style={{ scrollSnapAlign: "start" }}>
-              <MatchCard m={m} flash={!!flashing[`foot-${m.id}`]} {...cardProps} />
-            </div>
-          ))}
+        <div className="flex flex-1 overflow-x-auto no-scrollbar" style={{ borderTop: "1px solid rgba(255,255,255,0.08)", scrollSnapType: "x mandatory", overscrollBehaviorX: "contain", touchAction: "pan-x" }}>
+          {footSlides.map((slide, slideIndex) => <div key={slideIndex} className="w-full min-w-full flex-shrink-0 px-0.5" style={{ scrollSnapAlign: "start" }}>{slide.map((m) => {
+            const live = m.state === "in", done = m.state === "post";
+            const status = live ? `LIVE · ${m.clock || ""}` : done ? "Terminé" : formatKickoff(m.date);
+            return <button key={m.id} onClick={() => setOpenMatch(m)} className="w-full flex items-center gap-2 py-2.5 text-left" style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+              <span className="flex -space-x-1 flex-shrink-0">{m.home_logo ? <img src={m.home_logo} alt="" className="w-5 h-5 rounded-full object-contain" /> : <span className="w-5 h-5 rounded-full" style={{ background: "#242424" }} />}{m.away_logo ? <img src={m.away_logo} alt="" className="w-5 h-5 rounded-full object-contain" /> : <span className="w-5 h-5 rounded-full" style={{ background: "#242424" }} />}</span>
+              <span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold" style={{ color: "#f5f5f5" }}>{m.home} · {m.away}</span><span className="block truncate text-[10px]" style={{ color: "#9a9a9a" }}>{m.league}</span></span>
+              <span className="text-[10px] font-bold" style={{ color: live ? NEON : "#cfcfcf" }}>{status}</span>
+            </button>;
+          })}</div>)}
         </div>
       </div>
     );
     if (id === "mma") return (
-      <div className="h-full flex flex-col pl-3 py-2.5">
+      <div className="h-full flex flex-col px-3 py-2.5">
         <div className="pr-3"><PageHeader id="mma" /></div>
-        <div className="flex-1 flex gap-2 overflow-x-auto no-scrollbar items-center" style={{ scrollSnapType: "x mandatory", paddingRight: 16 }}>
-          {mmaItems.map((m) => (
-            <div key={m.id} className="flex-shrink-0" style={{ scrollSnapAlign: "start" }}>
-              <MmaCard m={m} flash={!!flashing[`mma-${m.id}`]} />
-            </div>
-          ))}
+        <div className="flex flex-1 overflow-x-auto no-scrollbar" style={{ borderTop: "1px solid rgba(255,255,255,0.08)", scrollSnapType: "x mandatory", overscrollBehaviorX: "contain", touchAction: "pan-x" }}>
+          {mmaSlides.map((slide, slideIndex) => <div key={slideIndex} className="w-full min-w-full flex-shrink-0 px-0.5" style={{ scrollSnapAlign: "start" }}>{slide.map((m) => <button type="button" key={m.id} onClick={() => setOpenMatch(m)} className="w-full flex items-center gap-2 py-2.5 text-left" style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}><span className="material-symbols-outlined" style={{ color: "#e57373", fontSize: 17 }}>sports_mma</span><span className="min-w-0 flex-1"><span className="block truncate text-xs font-bold" style={{ color: "#f5f5f5" }}>{m.f1?.name} · {m.f2?.name}</span><span className="block truncate text-[10px]" style={{ color: "#9a9a9a" }}>{m.event}</span></span><span className="text-[10px] font-bold" style={{ color: m.state === "in" ? NEON : "#cfcfcf" }}>{m.state === "in" ? "LIVE" : formatKickoff(m.date)}</span></button>)}</div>)}
         </div>
       </div>
     );
     if (id === "wwe") return (
-      <div className="h-full flex flex-col pl-3 py-2.5">
-        <div className="pr-3"><PageHeader id="wwe" /></div>
+      <div className="h-full flex flex-col pl-3 pr-4 pb-2.5 pt-2">
+        <div className="-mb-0.5 pr-1"><PageHeader id="wwe" /></div>
         <div className="flex-1 flex gap-2 overflow-x-auto no-scrollbar items-center" style={{ scrollSnapType: "x mandatory", paddingRight: 16 }}>
           {wweItems.length ? wweItems.map((m) => (
             <div key={m.id} className="flex-shrink-0" style={{ scrollSnapAlign: "start" }}>
@@ -1037,7 +838,7 @@ export default function WidgetStack({ user, setUser }) {
             </div>
             {limit > 0 ? (
               <div className="mt-2.5">
-                <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "#1a2234" }}>
+                <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "#121212" }}>
                   <div className="h-full rounded-full" style={{ width: `${pct}%`, background: over ? "#f87171" : "linear-gradient(90deg,#34d399,#22d3ee)", transition: "width 0.4s ease" }} />
                 </div>
                 <p className="text-[11px] mt-1" style={{ color: over ? "#f87171" : "#6b7686" }}>
@@ -1078,7 +879,7 @@ export default function WidgetStack({ user, setUser }) {
     );
     if (id === "weather") return (
       <div className="h-full flex flex-col px-4 py-2.5">
-        <PageHeader id="weather" />
+        <PageHeader id="weather" action={<button type="button" onClick={refresh} aria-label="Actualiser ma position" title="Actualiser ma position" className="flex h-8 w-8 items-center justify-center rounded-full text-zinc-400 hover:bg-white/10"><span className="material-symbols-outlined text-base" aria-hidden="true">my_location</span></button>} />
         {weather ? (
           <div className="flex-1 flex items-center gap-3">
             <div style={{ color: weather.is_day ? "#fbbf24" : "#93c5fd", flexShrink: 0 }}>
@@ -1091,7 +892,7 @@ export default function WidgetStack({ user, setUser }) {
                 </span>
                 <span className="text-white/70 font-light mt-1" style={{ fontSize: 20 }}>°</span>
               </div>
-              <p className="text-sm font-semibold truncate mt-0.5" style={{ color: "#dae2fd" }}>{weather.location || "Ma position"}</p>
+              <p className="text-sm font-semibold truncate mt-0.5" style={{ color: "#dae2fd" }}>{weatherCity || "Ma position"}</p>
               <p className="text-[11px] truncate" style={{ color: "#8b96a8" }}>
                 {weather.label}
                 {weather.feels_like != null && ` · ressenti ${weather.feels_like}°`}
@@ -1101,7 +902,7 @@ export default function WidgetStack({ user, setUser }) {
           </div>
         ) : (
           <div className="flex-1 flex items-center justify-center">
-            <p className="text-xs" style={{ color: "#6b7686" }}>{t("stack.weather_permission")}</p>
+            <p className="text-xs" style={{ color: "#6b7686" }}>Mise à jour de la météo…</p>
           </div>
         )}
       </div>
@@ -1133,8 +934,8 @@ export default function WidgetStack({ user, setUser }) {
                 <div className="flex items-center mt-2.5">
                   {visitors.length ? visitors.slice(0, 8).map((v, i) => (
                     v.profile_pic
-                      ? <img key={v.id} src={v.profile_pic} alt="" className="w-7 h-7 rounded-full object-cover -ml-2 first:ml-0" style={{ border: "2px solid #0d1424", zIndex: 20 - i }} loading="lazy" />
-                      : <span key={v.id} className="w-7 h-7 rounded-full -ml-2 first:ml-0 flex items-center justify-center text-[10px] font-bold text-white" style={{ background: "#334155", border: "2px solid #0d1424", zIndex: 20 - i }}>{(v.username || "?").slice(0, 1).toUpperCase()}</span>
+                      ? <img key={v.id} src={v.profile_pic} alt="" className="w-7 h-7 rounded-full object-cover -ml-2 first:ml-0" style={{ border: "2px solid #050505", zIndex: 20 - i }} loading="lazy" />
+                      : <span key={v.id} className="w-7 h-7 rounded-full -ml-2 first:ml-0 flex items-center justify-center text-[10px] font-bold text-white" style={{ background: "#303030", border: "2px solid #050505", zIndex: 20 - i }}>{(v.username || "?").slice(0, 1).toUpperCase()}</span>
                   )) : <span className="text-[11px]" style={{ color: "#6b7686" }}>{t("stack.no_visits")}</span>}
                 </div>
               </>
@@ -1142,7 +943,7 @@ export default function WidgetStack({ user, setUser }) {
               <div className="flex items-center gap-3">
                 <div className="flex items-center flex-shrink-0" style={{ filter: "blur(5px)" }} aria-hidden>
                   {[0, 1, 2, 3].map((i) => (
-                    <span key={i} className="w-9 h-9 rounded-full -ml-2.5 first:ml-0" style={{ background: "linear-gradient(135deg,#f472b6,#a78bfa)", border: "2px solid #0d1424" }} />
+                    <span key={i} className="w-9 h-9 rounded-full -ml-2.5 first:ml-0" style={{ background: "#303030", border: "2px solid #050505" }} />
                   ))}
                 </div>
                 <div className="min-w-0 flex-1">
@@ -1222,13 +1023,13 @@ export default function WidgetStack({ user, setUser }) {
           <PageHeader id="astro_lifestyle" />
           {!isPremium ? (
             <div className="flex-1 flex items-center gap-3">
-              <span className="material-symbols-outlined flex-shrink-0" style={{ fontSize: 40, color: "#a78bfa", filter: "blur(0.5px)" }}>auto_awesome</span>
+              <span className="material-symbols-outlined flex-shrink-0" style={{ fontSize: 40, color: "#e5e5e5", filter: "blur(0.5px)" }}>auto_awesome</span>
               <div className="min-w-0">
                 <p className="text-sm font-bold text-white flex items-center gap-1">
-                  <span className="material-symbols-outlined" style={{ fontSize: 15, color: "#a78bfa" }}>lock</span>Astro Néon
+                  <span className="material-symbols-outlined" style={{ fontSize: 15, color: "#e5e5e5" }}>lock</span>Astro
                 </p>
                 <p className="text-[11px]" style={{ color: "#8b96a8" }}>{t("astro.hint")}</p>
-                {unlockCTA("Astro Néon est réservé aux abonnés Premium.")}
+                {unlockCTA("Astro est réservé aux abonnés Premium.")}
               </div>
             </div>
           ) : !astroSign ? (
@@ -1237,7 +1038,7 @@ export default function WidgetStack({ user, setUser }) {
               <div className="flex flex-wrap gap-1.5">
                 {ASTRO_SIGNS.map((s) => (
                   <button key={s.key} onClick={() => { setAstroSign(s.key); try { localStorage.setItem("nexus_astro_sign", s.key); } catch { /* ignore */ } }}
-                    className="px-2.5 py-1 rounded-full text-[11px] font-bold" style={{ background: "#1a2234", color: "#c4b5fd", border: "1px solid rgba(167,139,250,0.3)" }}>
+                    className="px-2.5 py-1 rounded-full text-[11px] font-bold" style={{ background: "#121212", color: "#e5e5e5", border: "1px solid rgba(255,255,255,0.16)" }}>
                     {t("astro.sign." + s.key)}
                   </button>
                 ))}
@@ -1246,7 +1047,7 @@ export default function WidgetStack({ user, setUser }) {
           ) : (
             <div className="flex-1 flex flex-col justify-center gap-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-sm font-black" style={{ color: "#c4b5fd" }}>{t("astro.sign." + astroSign)}</span>
+                <span className="text-sm font-black" style={{ color: "#f5f5f5" }}>{t("astro.sign." + astroSign)}</span>
                 <button onClick={() => { setAstroSign(""); try { localStorage.removeItem("nexus_astro_sign"); } catch { /* ignore */ } }}
                   className="text-[10px] font-bold" style={{ color: "#6b7686" }}>{t("astro.change")}</button>
               </div>
@@ -1255,7 +1056,7 @@ export default function WidgetStack({ user, setUser }) {
                 return (
                   <div key={m.key} className="flex items-center gap-2">
                     <span className="text-[11px] w-12 flex-shrink-0" style={{ color: "#9fb0c8" }}>{t("astro.metric." + m.key)}</span>
-                    <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "#1a2234" }}>
+                    <div className="flex-1 h-1.5 rounded-full overflow-hidden" style={{ background: "#121212" }}>
                       <div className="h-full rounded-full" style={{ width: `${v}%`, background: m.color, boxShadow: `0 0 8px ${m.color}` }} />
                     </div>
                     <span className="text-[11px] font-bold tabular-nums w-7 text-right" style={{ color: m.color }}>{v}</span>
@@ -1275,7 +1076,7 @@ export default function WidgetStack({ user, setUser }) {
           {trends.length === 0 ? (
             <p className="text-xs pt-2" style={{ color: "#6b7686" }}>{t("stack.trends_hint")}</p>
           ) : trends.slice(0, 4).map((t, i) => (
-            <button key={t.normalized || t.tag} onClick={() => navigate(`/search?q=${encodeURIComponent(t.tag)}`)}
+            <button key={t.normalized || t.tag} onClick={() => navigate(hashtagPath(t.tag))}
               className="w-full flex items-center justify-between gap-2 py-1 text-left">
               <span className="text-sm font-bold truncate" style={{ color: "#dae2fd" }}>{i + 1}. {t.tag}</span>
               <span className="text-[11px] flex-shrink-0" style={{ color: "#6b7686" }}>{t.post_count || 0} posts</span>
@@ -1286,12 +1087,11 @@ export default function WidgetStack({ user, setUser }) {
     );
   };
 
-  if (!pages.length) return null;
-
   return (
     <div className="px-4 pt-1 pb-2">
-      <div ref={containerRef} className="relative rounded-2xl overflow-hidden select-none"
-        style={{ height: STACK_H, background: "#0d1424", border: "1px solid rgba(255,255,255,0.06)", touchAction: "pan-x" }}>
+      <button type="button" onClick={() => setEditing(true)} className="mb-2 text-xs font-semibold text-zinc-400">Personnaliser</button>
+      <div ref={containerRef} hidden={!pages.length} className="relative rounded-2xl overflow-hidden select-none"
+        style={{ height: STACK_H, background: "#050505", border: "1px solid rgba(255,255,255,0.08)", touchAction: "none" }}>
         <div style={{ height: STACK_H * pages.length, transform: `translateY(-${idx * STACK_H}px)`, transition: "transform 0.4s cubic-bezier(0.22,1,0.36,1)" }}>
           {pages.map((id) => (<div key={id} style={{ height: STACK_H }}>{pageNode(id)}</div>))}
         </div>
@@ -1304,9 +1104,10 @@ export default function WidgetStack({ user, setUser }) {
           </div>
         )}
       </div>
-      {openMatch && <MatchCenter match={openMatch} currentUser={user} onClose={() => setOpenMatch(null)} />}
+      {openMatch && (openMatch.sport === "mma" ? <MmaFightCenter fight={openMatch} onClose={() => setOpenMatch(null)} /> : <MatchCenter match={openMatch} currentUser={user} onClose={() => setOpenMatch(null)} />)}
+      {showStandings && <StandingsModal matches={footItems} onClose={() => setShowStandings(false)} />}
       {editing && (
-        <StackEditor order={configOrder} smartRotate={smartRotate} onChange={applyConfig} onClose={() => setEditing(false)} />
+        <WidgetPreferences preferences={preferences} onClose={() => setEditing(false)} />
       )}
       {configWidget && (
         <WidgetConfig
@@ -1314,10 +1115,8 @@ export default function WidgetStack({ user, setUser }) {
           favL={favL}
           favT={favT}
           financeAssets={financeAssets}
-          weatherCity={weatherCity}
           onSaveFav={saveLeagues}
           onSaveFinance={saveFinance}
-          onSaveCity={saveCity}
           onToggleTeam={(id) => toggleFav("team", id)}
           onClose={() => setConfigWidget(null)}
         />

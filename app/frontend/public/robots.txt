@@ -1,0 +1,16 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /analytics
+Disallow: /settings
+Disallow: /messages
+Disallow: /notifications
+Disallow: /saved
+Disallow: /enregistres
+Disallow: /search
+Disallow: /auth
+Disallow: /login
+Disallow: /register
+Disallow: /privacy-center
+
+Sitemap: https://nexus-social.merickoken54.workers.dev/sitemap.xml

@@ -1,3 +1,4 @@
+import { uploadMedia } from "@/lib/uploadImage";
 // Composer de Story façon Instagram.
 //  • Caméra PLEIN ÉCRAN. Rail de modes à gauche (Créer/Boomerang/Layout/Mains
 //    libres) dont les libellés s'estompent après quelques secondes.
@@ -124,7 +125,7 @@ function roundRect(ctx, x, y, w, h, r) {
 }
 const EMOJIS = ["❤️", "😂", "😍", "🔥", "😮", "👏", "🙏", "😢", "🎉", "✨", "💯", "😎", "🥳", "👍", "😭", "🤔", "💀", "👀", "🙌", "🍀", "⭐", "🌈", "☀️", "🥰"];
 
-export default function StoryComposer({ user, onClose, onPublished, target = "story" }) {
+export default function StoryComposer({ user, onClose, onPublished, target = "story", initialAudio }) {
   const isClip = target === "clip";
   const videoRef = useRef(null);
   const streamRef = useRef(null);
@@ -178,7 +179,7 @@ export default function StoryComposer({ user, onClose, onPublished, target = "st
   // indicateur son dans la barre d'état / Dynamic Island).
   const audioRef = useRef(null);
   if (!audioRef.current) audioRef.current = new PreviewAudio();
-  const [music, setMusic] = useState(null);           // {url,title,artist}
+  const [music, setMusic] = useState(() => initialAudio ? {id:initialAudio.id,url:initialAudio.media_url,title:"Audio d’origine",artist:initialAudio.author.username,artwork:initialAudio.cover_url} : null);           // {url,title,artist}
   const [musicOpen, setMusicOpen] = useState(false);
   const [camMode, setCamMode] = useState("normal");   // normal | boomerang | layout
   const [makingBoomerang, setMakingBoomerang] = useState(false);
@@ -639,6 +640,7 @@ export default function StoryComposer({ user, onClose, onPublished, target = "st
     if (code >= 95) return "⛈️";
     return "🌡️";
   };
+  // This callback runs only from the deliberately selected weather sticker.
   const addWeather = () => {
     setStickerMenu(false);
     const fallback = () => addOverlay({ type: "weather", temp: null, icon: "🌡️" });
@@ -832,27 +834,28 @@ export default function StoryComposer({ user, onClose, onPublished, target = "st
     setMode("camera");
   };
 
-  // Publication en tant que CLIP (Nexus Clips) : le média baké (vidéo) est
-  // envoyé à /clips. Réutilise toute l'interface caméra du composer.
+  // Publication dans Nexus Clips via l’upload signé Cloudinary.
   const publishClip = async () => {
+    if (publishing) return;
     setPublishing(true);
     try {
-      const curSeg = await packCurrentBaked();
-      const all = [...segments]; if (curSeg) all.push(curSeg);
+      const all = cur ? [...segments, { ...cur, text: text.trim() }] : segments;
       const seg = all.find((s) => s.type === "video") || all[0];
-      if (!seg) { toast.error(i18n.t("story.err_record_clip")); setPublishing(false); return; }
-      if (seg.type !== "video") { toast.error(i18n.t("story.err_clip_video")); setPublishing(false); return; }
-      const blob = await (await fetch(seg.media)).blob();
-      const file = new File([blob], `clip_${Date.now()}.mp4`, { type: blob.type || "video/mp4" });
-      const fd = new FormData();
-      fd.append("file", file);
-      fd.append("caption", (seg.text || text || "").slice(0, 500));
-      await axios.post(`${API}/clips`, fd, { headers: { "Content-Type": "multipart/form-data" } });
+      if (!seg) { toast.error(i18n.t("story.err_record_clip")); return; }
+      if (seg.type !== "video") { toast.error(i18n.t("story.err_clip_video")); return; }
+      const blob = seg.blob || await (await fetch(seg.media)).blob();
+      const mediaUrl = await uploadMedia(blob, "video");
+      await axios.post(`${API}/clips/external`, {
+        media_url: mediaUrl,
+        audio_id: music?.id,
+        caption: (seg.text || text || "").slice(0, 500),
+      });
       toast.success(i18n.t("story.clip_published"));
       onPublished?.();
       onClose();
     } catch (e) {
       toast.error(e.response?.data?.detail || i18n.t("story.publish_failed"));
+    } finally {
       setPublishing(false);
     }
   };

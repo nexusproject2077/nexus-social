@@ -1,25 +1,25 @@
 /**
- * WWE — vraie API gratuite TheSportsDB (league id 4444).
- * https://www.thesportsdb.com/api/v1/json/3/...
- * Clé publique gratuite "3" (test). Aucun compte obligatoire.
+ * WWE — le calendrier et les résultats officiels sont agrégés par le Worker Nexus.
+ * Le navigateur appelle /api/wwe/events : aucune requête directe tierce,
+ * donc aucune dépendance aux en-têtes CORS du fournisseur.
  *
  * MMA (UFC) reste sur ESPN — totalement séparé (sport: "mma").
  * WWE utilise sport: "wwe".
  */
 
-const TSDB = "https://www.thesportsdb.com/api/v1/json/3";
-const WWE_LEAGUE_ID = "4444";
+import { API } from "@/App";
 
-async function fetchJson(url) {
+async function fetchEventsFromNexus({ signal, strict }) {
   try {
-    const r = await fetch(url, {
+    const r = await fetch(`${API}/wwe/events`, {
       headers: { Accept: "application/json" },
-      mode: "cors",
-      credentials: "omit",
+      credentials: "include",
+      signal,
     });
-    if (!r.ok) return null;
+    if (!r.ok) throw new Error("WWE API: " + r.status);
     return await r.json();
-  } catch {
+  } catch (error) {
+    if (strict) throw error;
     return null;
   }
 }
@@ -83,7 +83,7 @@ function clockLabel(ts, dateEvent, timeStr, state) {
 function normalizeEvent(ev) {
   const name = ev.strEvent || ev.strFilename || "WWE";
   const { brand, color } = brandFromName(name);
-  const state = stateFromTimestamp(ev.strTimestamp, ev.dateEvent, ev.strTime);
+  const state = ev.strStatus === "Finished" ? "post" : stateFromTimestamp(ev.strTimestamp, ev.dateEvent, ev.strTime);
   const venue = [ev.strVenue, ev.strCity, ev.strCountry]
     .filter(Boolean)
     .join(" · ");
@@ -113,18 +113,11 @@ function normalizeEvent(ev) {
 }
 
 /**
- * Récupère prochains + récents événements WWE via TheSportsDB (gratuit).
+ * Récupère les prochains shows et les résultats WWE récents.
  */
-export async function fetchWweEvents() {
-  const [next, past] = await Promise.all([
-    fetchJson(`${TSDB}/eventsnextleague.php?id=${WWE_LEAGUE_ID}`),
-    fetchJson(`${TSDB}/eventspastleague.php?id=${WWE_LEAGUE_ID}`),
-  ]);
-
-  const raw = [
-    ...((next && next.events) || []),
-    ...((past && past.events) || []),
-  ];
+export async function fetchWweEvents({ desktop = false, signal } = {}) {
+  const data = await fetchEventsFromNexus({ signal, strict: desktop });
+  const raw = (data && data.events) || [];
 
   const seen = new Set();
   const out = [];
@@ -134,14 +127,14 @@ export async function fetchWweEvents() {
     out.push(normalizeEvent(ev));
   }
 
-  // garder live + à venir + terminés < 48 h
+  // Garder les shows en direct, à venir et les résultats des deux dernières semaines.
   const now = Date.now();
   const filtered = out.filter((m) => {
     if (m.state === "in") return true;
     const t = new Date(m.date).getTime();
     if (Number.isNaN(t)) return m.state === "pre";
     if (m.state === "pre") return t - now < 60 * 24 * 3600 * 1000; // 60 jours
-    return now - t < 48 * 3600 * 1000;
+    return now - t < 14 * 24 * 3600 * 1000;
   });
 
   const order = { in: 0, pre: 1, post: 2 };
@@ -151,7 +144,16 @@ export async function fetchWweEvents() {
       new Date(a.date) - new Date(b.date),
   );
 
-  return filtered.slice(0, 12);
+  if (desktop) {
+    const upcoming = filtered.filter((event) => event.state !== "post");
+    const recent = out.filter((event) => event.state === "post")
+      .sort((a, b) => Date.parse(b.date) - Date.parse(a.date));
+    return [...upcoming.slice(0, 3), ...recent.slice(0, 3)];
+  }
+
+  const upcoming = filtered.filter((event) => event.state !== "post");
+  const recent = filtered.filter((event) => event.state === "post").reverse();
+  return [...upcoming.slice(0, 8), ...recent.slice(0, 4)];
 }
 
 /** @deprecated alias */

@@ -1,3 +1,4 @@
+import { clipPoster } from "@/lib/clipPoster";
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import axios from "axios";
@@ -12,7 +13,7 @@ const C = {
 };
 
 const TABS = [
-  { key: "top" }, { key: "videos" }, { key: "users" }, { key: "posts" }, { key: "hashtags" }, { key: "live" },
+  { key: "top" }, { key: "videos" }, { key: "users" }, { key: "hashtags" },
 ];
 
 const fmt = (n) => (n >= 1000 ? (n / 1000).toFixed(1) + "k" : n || 0);
@@ -28,6 +29,8 @@ export default function ClipsSearchPage({ user, setUser }) {
   const [q, setQ] = useState(params.get("q") || "");
   const [tab, setTab] = useState("top");
   const [data, setData] = useState({ videos: [], users: [], hashtags: [], posts: [], lives: [] });
+  const [searchError, setSearchError] = useState(false);
+  const searchRequest = useRef(null);
   const [loading, setLoading] = useState(false);
   const [suggests, setSuggests] = useState([]);
   const [showSuggest, setShowSuggest] = useState(false);
@@ -39,11 +42,15 @@ export default function ClipsSearchPage({ user, setUser }) {
 
   // Recherche principale (debounce 250 ms) — relancée à chaque frappe / onglet.
   const runSearch = useCallback(async (query, type, reset = true) => {
+    searchRequest.current?.abort();
+    const controller = new AbortController();
+    searchRequest.current = controller;
+    setSearchError(false);
     if (!query.trim()) { setData({ videos: [], users: [], hashtags: [], posts: [], lives: [] }); return; }
     setLoading(true);
     try {
       const sk = reset ? 0 : page * 20;
-      const res = await axios.get(`${API}/clips/search`, { params: { q: query, type, skip: sk, limit: 20 } });
+      const res = await axios.get(`${API}/clips/search`, { params: { q: query, type, skip: sk, limit: 20 }, signal:controller.signal });
       const d = res.data || {};
       if (reset) {
         setData({ videos: d.videos || [], users: d.users || [], hashtags: d.hashtags || [], posts: d.posts || [], lives: d.lives || [] });
@@ -66,11 +73,13 @@ export default function ClipsSearchPage({ user, setUser }) {
 
   // Frappe → suggestions + recherche, tout en debounce.
   useEffect(() => {
+    searchRequest.current?.abort();
     if (debounceRef.current) clearTimeout(debounceRef.current);
+    const controller = new AbortController();
     debounceRef.current = setTimeout(async () => {
       if (q.trim()) {
         try {
-          const s = await axios.get(`${API}/clips/search/suggest`, { params: { q } });
+          const s = await axios.get(`${API}/clips/search/suggest`, { params: { q }, signal:controller.signal });
           setSuggests(s.data?.suggestions || []);
         } catch { setSuggests([]); }
         runSearch(q, tab, true);
@@ -80,7 +89,7 @@ export default function ClipsSearchPage({ user, setUser }) {
         setData({ videos: [], users: [], hashtags: [], posts: [], lives: [] });
       }
     }, 250);
-    return () => debounceRef.current && clearTimeout(debounceRef.current);
+    return () => { controller.abort(); searchRequest.current?.abort(); clearTimeout(debounceRef.current); };
     // eslint-disable-next-line
   }, [q, tab]);
 
@@ -117,7 +126,7 @@ export default function ClipsSearchPage({ user, setUser }) {
       {items.map((v) => (
         <button key={v.id} onClick={() => navigate(`/nexus-clips/${v.id}`)}
                 className="relative rounded-lg overflow-hidden active:scale-95 transition-transform" style={{ aspectRatio: "9/16", background: "#111" }}>
-          <video src={v.media_url} className="w-full h-full object-cover" muted playsInline preload="metadata" />
+          {clipPoster(v) && <img src={clipPoster(v)} alt="" loading="lazy" className="w-full h-full object-cover" />}
           <div className="absolute inset-0" style={{ background: "linear-gradient(to top, rgba(0,0,0,0.7), transparent 55%)" }} />
           <div className="absolute bottom-1 left-1.5 right-1.5 flex items-center gap-1 text-white text-[11px]">
             <span className="material-symbols-outlined text-sm" style={{ fontVariationSettings: "'FILL' 1", color: "#f87171" }}>favorite</span>
@@ -201,6 +210,7 @@ export default function ClipsSearchPage({ user, setUser }) {
 
   return (
     <Layout user={user} setUser={setUser} compact hideMobileHeader>
+      {searchError && <p role="alert" className="p-3 text-center text-zinc-300">Recherche indisponible. <button onClick={() => runSearch(q,tab,true)} className="text-sky-400">Réessayer</button></p>}
       <div className="max-w-2xl mx-auto min-h-screen" style={{ background: C.bg }}>
         {/* Barre de recherche */}
         <div className="sticky top-0 z-30 px-3 pt-safe-3 pb-2" style={{ background: "rgba(11,19,38,0.9)", backdropFilter: "blur(16px)" }}>
@@ -230,7 +240,7 @@ export default function ClipsSearchPage({ user, setUser }) {
               {suggests.map((s, i) => (
                 <button key={i} onClick={() => pickSuggest(s)} className="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-white/5">
                   <span className="material-symbols-outlined text-lg" style={{ color: C.outline }}>{s.type === "user" ? "person" : "tag"}</span>
-                  <span className="text-sm" style={{ color: C.onSurface }}>{s.label}</span>
+                  <span className="text-sm" style={{ color: C.onSurface }}>{s.label || s.value}</span>
                 </button>
               ))}
             </div>

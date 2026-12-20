@@ -1,5 +1,8 @@
+import PublicPreview, { loginFor } from "@/components/PublicPreview";
+import { Link } from "react-router-dom";
+import OutingAttachment from "@/components/OutingAttachment";
 import { useTranslation } from "react-i18next";
-import { useState, useEffect, useRef } from "react";
+import { Fragment, useState, useEffect, useRef } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API } from "@/App";
@@ -16,29 +19,56 @@ import { toast } from "sonner";
 
 // ── Design tokens (from Tailwind config) ──────────────────────────────────────
 const C = {
-  surface:          "#0b1326",
-  surfaceLow:       "#131b2e",
-  surfaceContainer: "#171f33",
-  surfaceHigh:      "#222a3d",
-  surfaceHighest:   "#2d3449",
-  surfaceBright:    "#31394d",
-  primary:          "#8aebff",
+  surface:          "#000000",
+  surfaceLow:       "#050505",
+  surfaceContainer: "#0a0a0a",
+  surfaceHigh:      "#121212",
+  surfaceHighest:   "#1b1b1b",
+  surfaceBright:    "#242424",
+  primary:          "#e5e5e5",
   primaryContainer: "var(--nexus-accent)",
-  onPrimary:        "#00363e",
+  onPrimary:        "#050505",
   outline:          "#859397",
   outlineVariant:   "#3c494c",
-  onSurface:        "#dae2fd",
+  onSurface:        "#f5f5f5",
 };
 
 const glass = {
-  background: "rgba(19, 27, 46, 0.72)",
+  background: "rgba(0, 0, 0, 0.82)",
   backdropFilter: "blur(40px)",
   WebkitBackdropFilter: "blur(40px)",
 };
 
-export default function ProfilePage({ user, setUser }) {
+function ProfileOutings({ targetUserId, own }) {
+  const [saved, setSaved] = useState(false);
+  const [result, setResult] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    setResult(null);
+    axios.get(API + "/events", { params: own && saved ? { mine: 1 } : { creator_id: targetUserId }, signal: controller.signal })
+      .then(({ data }) => { if (!controller.signal.aborted) setResult({ events: Array.isArray(data) ? data : [] }); })
+      .catch(() => { if (!controller.signal.aborted) setResult({ error: true }); });
+    return () => controller.abort();
+  }, [targetUserId, own, saved]);
+  return <section>
+    {own && <div className="mb-2 flex gap-2">{[false, true].map((value) => <button key={String(value)} type="button" aria-pressed={saved === value} onClick={() => setSaved(value)} className="rounded-full bg-zinc-900 px-4 py-2 text-sm aria-pressed:bg-blue-950 aria-pressed:text-blue-100">{value ? "Enregistrées" : "Créées"}</button>)}</div>}
+    {result?.events?.length ? result.events.map((event) => <OutingAttachment key={event.id} event={event} />) : <p className="p-6 text-sm text-zinc-400">{!result ? "Chargement…" : result.error ? "Impossible de charger les sorties." : "Aucune sortie à venir."}</p>}
+  </section>;
+}
+
+function validProfileId(value) {
+  const id = String(value ?? "").trim();
+  return id && !/^(undefined|null)$/i.test(id) ? id : "";
+}
+
+export default function ProfilePage(props) {
+  const { id, userId } = useParams();
+  const targetUserId = validProfileId(userId) || validProfileId(id) || validProfileId(props.user?.id);
+  return <ProfileContent key={targetUserId} {...props} targetUserId={targetUserId} />;
+}
+
+function ProfileContent({ user, setUser, targetUserId }) {
   const { t } = useTranslation();
-  const { userId } = useParams();
   const navigate = useNavigate();
   const [profile, setProfile]         = useState(null);
   const [posts, setPosts]             = useState([]);
@@ -47,7 +77,7 @@ export default function ProfilePage({ user, setUser }) {
   const [showEditProfile, setShowEditProfile] = useState(false);
   const [followStatus, setFollowStatus] = useState("not_following");
   const [stats, setStats]             = useState({ followers: 0, following: 0, posts: 0 });
-  const [activeTab, setActiveTab]     = useState("media");
+  const [activeTab, setActiveTab]     = useState("posts");
   const [reposts, setReposts]         = useState([]);
   const [mentions, setMentions]       = useState([]);
   const [followModal, setFollowModal] = useState(null); // { kind: "followers"|"following" }
@@ -63,7 +93,7 @@ export default function ProfilePage({ user, setUser }) {
   const [barHidden, setBarHidden]   = useState(false); // barre Paramètres auto-masquée au scroll
   const lastYRef = useRef(0);
 
-  const isOwnProfile = user && userId && user.id === userId;
+  const isOwnProfile = Boolean(user?.id && (validProfileId(user.id) === targetUserId || profile?.id === user.id));
 
   useEffect(() => {
     const anchor = tabsAnchorRef.current;
@@ -129,29 +159,30 @@ export default function ProfilePage({ user, setUser }) {
   }, []);
 
   useEffect(() => {
-    if (userId) {
+    if (targetUserId) {
       fetchProfile();
       fetchUserPosts();
-      if (!isOwnProfile) fetchFollowStatus();
+      if (user && !isOwnProfile) fetchFollowStatus();
     }
-  }, [userId]);
+  }, [targetUserId, isOwnProfile, user?.id]);
 
   // Tirer vers le bas pour rafraîchir (profil + publications).
   const refreshProfile = async () => {
     await Promise.all([
       fetchProfile(),
       fetchUserPosts(),
-      ...(isOwnProfile ? [] : [fetchFollowStatus()]),
+      ...(!user || isOwnProfile ? [] : [fetchFollowStatus()]),
     ]);
   };
 
   // ── Data fetching ──────────────────────────────────────────────────────────
   const fetchProfile = async () => {
+    if (!targetUserId || targetUserId === "undefined" || targetUserId === "null") return;
     try {
-      const res = await axios.get(`${API}/users/${userId}`);
+      const res = await axios.get(`${API}/users/${encodeURIComponent(targetUserId)}`);
       setProfile(res.data);
       try {
-        const statsRes = await axios.get(`${API}/users/${userId}/stats`);
+        const statsRes = await axios.get(`${API}/users/${encodeURIComponent(targetUserId)}/stats`);
         setStats(statsRes.data);
       } catch {
         setStats({
@@ -162,13 +193,15 @@ export default function ProfilePage({ user, setUser }) {
       }
     } catch (err) {
       console.error("Erreur profil:", err);
-      toast.error(t("profilepage.err_load_profile"));
+      if (err.response?.status === 403) setProfile({ id: targetUserId, username: targetUserId, is_private: true });
+      else toast.error(t("profilepage.err_load_profile"));
     }
   };
 
   const fetchFollowStatus = async () => {
+    if (!targetUserId || targetUserId === "undefined" || targetUserId === "null" || isOwnProfile) return;
     try {
-      const res = await axios.get(`${API}/users/${userId}/follow-status`);
+      const res = await axios.get(`${API}/users/${encodeURIComponent(targetUserId)}/follow-status`);
       setFollowStatus(res.data.status);
     } catch (err) {
       console.error("Erreur statut:", err);
@@ -176,8 +209,9 @@ export default function ProfilePage({ user, setUser }) {
   };
 
   const fetchUserPosts = async () => {
+    if (!targetUserId || targetUserId === "undefined" || targetUserId === "null") return;
     try {
-      const res = await axios.get(`${API}/users/${userId}/posts`);
+      const res = await axios.get(`${API}/users/${encodeURIComponent(targetUserId)}/posts`);
       setPosts(res.data);
       setStats((prev) => ({ ...prev, posts: res.data.length }));
     } catch (err) {
@@ -192,11 +226,11 @@ export default function ProfilePage({ user, setUser }) {
   // Change d'onglet et charge reposts / mentions à la demande.
   const switchTab = (id) => {
     setActiveTab(id);
-    if (id === "reposts" && userId) {
-      axios.get(`${API}/users/${userId}/reposts`).then((r) => setReposts(r.data || [])).catch(() => {});
+    if (id === "reposts" && targetUserId) {
+      axios.get(`${API}/users/${encodeURIComponent(targetUserId)}/reposts`).then((r) => setReposts(r.data || [])).catch(() => {});
     }
-    if (id === "mentions" && userId) {
-      axios.get(`${API}/users/${userId}/mentions`).then((r) => setMentions(r.data || [])).catch(() => {});
+    if (id === "mentions" && targetUserId) {
+      axios.get(`${API}/users/${encodeURIComponent(targetUserId)}/mentions`).then((r) => setMentions(r.data || [])).catch(() => {});
     }
   };
 
@@ -205,7 +239,7 @@ export default function ProfilePage({ user, setUser }) {
     if (!user) { toast.error(t("profilepage.err_login_required")); return; }
     try {
       setFollowLoading(true);
-      const res = await axios.post(`${API}/users/${userId}/follow`);
+      const res = await axios.post(`${API}/users/${encodeURIComponent(targetUserId)}/follow`);
       setFollowStatus(res.data.status);
       if (res.data.status === "pending") toast.success(t("profilepage.follow_request_sent"));
       else { toast.success(t("profilepage.followed")); setStats((p) => ({ ...p, followers: p.followers + 1 })); }
@@ -218,7 +252,7 @@ export default function ProfilePage({ user, setUser }) {
     if (!user) { toast.error(t("profilepage.err_login_required")); return; }
     try {
       setFollowLoading(true);
-      await axios.delete(`${API}/users/${userId}/follow`);
+      await axios.delete(`${API}/users/${encodeURIComponent(targetUserId)}/follow`);
       setFollowStatus("not_following");
       toast.success(t("profilepage.unfollowed"));
       setStats((p) => ({ ...p, followers: Math.max(0, p.followers - 1) }));
@@ -240,7 +274,9 @@ export default function ProfilePage({ user, setUser }) {
   };
 
   const canViewContent = isOwnProfile || !profile?.is_private || followStatus === "following";
-  const mediaPosts     = posts.filter((p) => p.media_url);
+  // Protection côté interface : même si une ancienne réponse API contient un
+  // repost, il ne peut jamais apparaître dans l'onglet Médias.
+  const mediaPosts     = posts.filter((p) => (p.media_url || p.media_urls?.length) && !p.repost_of);
 
   // ── Follow button ──────────────────────────────────────────────────────────
   const FollowButton = () => {
@@ -254,7 +290,7 @@ export default function ProfilePage({ user, setUser }) {
           data-testid="edit-profile-button"
           onClick={() => setShowEditProfile(true)}
           style={{ background: C.surfaceHigh, color: C.primary, border: `1px solid ${C.primaryContainer}33` }}
-          className="flex items-center gap-2 px-5 py-2 rounded-xl font-bold text-sm transition-all active:scale-95 hover:opacity-90"
+          className="flex items-center gap-2 whitespace-nowrap px-3 py-2 rounded-xl font-bold text-sm transition-all active:scale-95 hover:opacity-90"
         >
           <Edit size={14} /> Modifier le profil
         </button>
@@ -309,20 +345,25 @@ export default function ProfilePage({ user, setUser }) {
   };
 
   // ── Loading ────────────────────────────────────────────────────────────────
+  const Shell = user ? Layout : PublicPreview;
+  if (!targetUserId) return <p className="p-6 text-zinc-400">Profil indisponible.</p>;
   if (!profile) return (
-    <Layout user={user} setUser={setUser}>
+    <Shell title={profile ? "Découvrez le profil complet de @" + profile.username : "Rejoignez Nexus Social"} user={user} setUser={setUser}>
       <div className="flex justify-center items-center" style={{ minHeight: "60vh" }}>
         <div className="flex items-center gap-3 px-8 py-3 rounded-full" style={{ ...glass, border: `1px solid ${C.outlineVariant}22` }}>
           <div className="w-5 h-5 rounded-full border-2 animate-spin" style={{ borderColor: `${C.primaryContainer}33`, borderTopColor: C.primaryContainer }} />
           <span className="text-sm font-bold tracking-widest uppercase" style={{ color: C.outline }}>{t("profilepage.loading")}</span>
         </div>
       </div>
-    </Layout>
+    </Shell>
   );
 
   // ── Tabs ───────────────────────────────────────────────────────────────────
+  const clipPosts = posts.filter((post) => post.media_type === "video" && post.media_url);
   const tabs = [
     { id: "posts",    label: t("profilepage.posts"), icon: "article"         },
+    { id: "sorties", label: "Sorties", icon: "confirmation_number" },
+    { id: "clips", label: "Clips", icon: "play_circle" },
     { id: "media",    label: t("profilepage.media"),       icon: "grid_on"         },
     { id: "reposts",  label: t("profilepage.reposts"),      icon: "repeat"          },
     { id: "mentions", label: t("profilepage.mentions"),     icon: "alternate_email" },
@@ -330,7 +371,7 @@ export default function ProfilePage({ user, setUser }) {
 
   // ── Render ─────────────────────────────────────────────────────────────────
   return (
-    <Layout user={user} setUser={setUser} hideMobileHeader>
+    <Shell title={profile ? "Découvrez le profil complet de @" + profile.username : "Rejoignez Nexus Social"} user={user} setUser={setUser} hideMobileHeader profileColumn>
       {/* Tirer vers le bas pour rafraîchir le profil (mobile). */}
       <PullToRefresh onRefresh={refreshProfile} />
 
@@ -342,8 +383,8 @@ export default function ProfilePage({ user, setUser }) {
       {isOwnProfile && (
         <>
           <div
-            className={`lg:hidden fixed top-0 left-0 w-full z-[56] flex items-center justify-end px-3 ${tabsPinned && !barHidden ? "" : "pointer-events-none"}`}
-            style={{ minHeight: 48, paddingTop: "env(safe-area-inset-top)", background: tabsPinned ? C.surface : "transparent", transform: barHidden ? "translateY(-100%)" : "translateY(0)", transition: "background 0.15s, transform 0.3s ease" }}
+            className={`lg:hidden fixed top-0 left-0 w-full z-20 flex items-center justify-end px-3 ${tabsPinned && !barHidden ? "" : "pointer-events-none"}`}
+            style={{ minHeight: "calc(var(--nexus-safe-top) + 48px)", paddingTop: "var(--nexus-safe-top)", background: "rgba(0,0,0,.92)", backdropFilter: "blur(12px)", transform: barHidden ? "translateY(-48px)" : undefined, transition: "transform 0.3s ease" }}
           >
             <button
               onClick={() => navigate("/settings")}
@@ -359,77 +400,15 @@ export default function ProfilePage({ user, setUser }) {
         </>
       )}
 
-      {/* ── Cinematic Hero ───────────────────────────────────────────────── */}
-      <div className="relative w-full overflow-hidden" style={{ height: 290 }}>
-        {/* Gradient banner (repli quand aucune bannière de couverture) */}
-        <div className="absolute inset-0" style={{ background: "linear-gradient(135deg, #0a1628 0%, #0d1e3d 35%, #071525 65%, #0b1326 100%)" }} />
-        {/* Ambient glows */}
-        <div className="absolute rounded-full blur-3xl" style={{ width: 320, height: 320, top: -40, left: "20%", background: "radial-gradient(circle, rgba(34,211,238,0.12), transparent)" }} />
-        <div className="absolute rounded-full blur-3xl" style={{ width: 240, height: 240, top: 0, right: "25%", background: "radial-gradient(circle, rgba(59,130,246,0.10), transparent)" }} />
-        {/* Bannière de couverture (façon X) — recouvre le dégradé si définie */}
-        {profile.cover_pic && (
-          <img src={profile.cover_pic} alt="" className="absolute inset-0 w-full h-full object-cover" />
-        )}
-        {/* Fade to surface */}
-        <div className="absolute inset-0" style={{ background: `linear-gradient(to bottom, transparent 0%, ${C.surface}80 60%, ${C.surface} 100%)`, zIndex: 1 }} />
-        {/* Voile sombre en HAUT : lisibilité de la barre de statut iOS (heure,
-            batterie, 5G) par-dessus la bannière/avatar en arrière-plan. */}
-        <div className="absolute top-0 left-0 right-0 pointer-events-none" style={{ height: "calc(env(safe-area-inset-top, 0px) + 72px)", background: "linear-gradient(to bottom, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0.28) 45%, transparent 100%)", zIndex: 1 }} />
-
-        {/* Profile overlay */}
-        <div className="absolute bottom-0 left-0 w-full px-5 sm:px-8 pb-6" style={{ zIndex: 2 }}>
-          <div className="flex flex-col sm:flex-row items-center sm:items-end gap-4 sm:gap-8 max-w-5xl mx-auto">
-
-            {/* Avatar */}
-            <div className="relative flex-shrink-0 group">
-              <div className="absolute inset-0 rounded-full blur-2xl opacity-0 group-hover:opacity-30 transition-opacity" style={{ background: C.primaryContainer }} />
-              <div
-                className="relative rounded-full p-[3px]"
-                style={{
-                  width: 128, height: 128,
-                  background: `linear-gradient(135deg, ${C.primaryContainer}, #1e3a5f, #3b82f6)`,
-                  boxShadow: `0 0 20px rgba(34,211,238,0.30)`,
-                }}
-              >
-                {profile.profile_pic ? (
-                  <img src={profile.profile_pic} alt={profile.username} className="w-full h-full rounded-full object-cover" style={{ border: `4px solid ${C.surface}` }} />
-                ) : (
-                  <div
-                    className="w-full h-full rounded-full flex items-center justify-center text-4xl font-black"
-                    style={{ background: `linear-gradient(135deg, ${C.primaryContainer}, #3b82f6)`, color: C.onPrimary, border: `4px solid ${C.surface}` }}
-                  >
-                    {profile.username?.[0]?.toUpperCase()}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* Meta — centré sur mobile (avatar/pseudo/boutons alignés au milieu),
-                aligné à gauche sur PC. */}
-            <div className="w-full sm:flex-1 min-w-0 mb-1 text-center sm:text-left">
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 mb-2">
-                <h1
-                  className="text-3xl sm:text-[2.8rem] font-black tracking-tighter leading-none text-white"
-                  style={{ fontFamily: "Space Grotesk, sans-serif", textShadow: "0 0 28px rgba(34,211,238,0.38)" }}
-                >
-                  {profile.username}
-                </h1>
-                {/* Badge Premium (avantage réel) */}
-                {profile.is_premium && (
-                  <span
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-black"
-                    style={{ background: "linear-gradient(135deg,#22d3ee,#3b82f6)", color: "#00363e" }}
-                    title={t("profilepage.premium_member")}
-                  >
-                    <span className="material-symbols-outlined text-sm" style={{ fontVariationSettings: "'FILL' 1" }}>workspace_premium</span>
-                    Premium
-                  </span>
-                )}
-                {profile.is_private && <Lock size={18} color={C.outline} />}
-                {/* Groupe d'actions soudé : sur mobile il occupe sa propre ligne
-                    centrée sous le pseudo ; sur PC il reste inline à droite. */}
-                <div className="flex items-center justify-center gap-2 flex-shrink-0 w-full sm:w-auto mt-1 sm:mt-0">
-                <FollowButton />
+      <section className="relative isolate mx-3 mt-3 overflow-hidden rounded-3xl border border-white/5 bg-zinc-900 sm:mx-4">
+        <div className="relative h-32 w-full overflow-hidden rounded-t-3xl bg-gradient-to-br from-[#173865] via-[#101e34] to-zinc-900 sm:h-36">
+          {profile.cover_pic && <img src={profile.cover_pic} alt="" className="absolute inset-0 h-full w-full object-cover" />}
+          <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-t from-zinc-900 via-zinc-900/40 to-transparent" />
+        </div>
+        <div className="px-4 pb-4 sm:px-5 sm:pb-5">
+        <div className="relative mb-2 flex min-h-12 items-start justify-between gap-2">
+          <UserAvatar src={profile.profile_pic} name={profile.username} className="-mt-10 h-20 w-20 shrink-0 border-4 border-zinc-900 text-2xl shadow-[0_0_18px_rgba(59,130,246,.38)] sm:h-24 sm:w-24" />
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 pt-2">{user ? <FollowButton /> : <Link to={loginFor(window.location.pathname)} className="rounded-full bg-white px-4 py-2 text-sm font-bold text-black">Suivre</Link>}
                 {/* Pourboire (Tip) — dès qu'AU MOINS un moyen est activé (carte
                     Stripe, PayPal ou crypto). Le choix du moyen se fait dans la
                     fenêtre de pourboire. Bouton bien visible (plein dégradé). */}
@@ -439,18 +418,18 @@ export default function ProfilePage({ user, setUser }) {
                     title={t("profilepage.send_tip")}
                     onClick={() => setShowTip(true)}
                     style={{ background: "linear-gradient(135deg,#22d3ee,#3b82f6)", color: "#00363e" }}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl font-black text-sm transition-all active:scale-95 hover:opacity-90"
+                    className="flex items-center gap-1.5 px-2 sm:px-4 py-2 rounded-xl font-black text-sm transition-all active:scale-95 hover:opacity-90"
                   >
                     <span className="material-symbols-outlined text-lg" style={{ fontVariationSettings: "'FILL' 1" }}>volunteer_activism</span>
                     Soutenir
                   </button>
                 )}
-                {/* Partager le profil : copie l'URL /profil/:userId (ou partage natif). */}
+                {/* Partager le profil : copie l'URL /profil/:targetUserId (ou partage natif). */}
                 <button
                   data-testid="share-profile"
                   title={t("profilepage.share_profile")}
                   onClick={async () => {
-                    const url = `${window.location.origin}/profil/${userId}`;
+                    const url = `${window.location.origin}/profil/${targetUserId}`;
                     try {
                       if (navigator.share) await navigator.share({ title: `@${profile.username} sur Nexus`, url });
                       else { await navigator.clipboard.writeText(url); toast.success(t("profilepage.link_copied")); }
@@ -460,116 +439,60 @@ export default function ProfilePage({ user, setUser }) {
                   className="flex items-center justify-center w-9 h-9 rounded-xl transition-all active:scale-95 hover:opacity-80"
                 >
                   <Share2 size={16} />
-                </button>
-                </div>
-              </div>
-              {profile.bio && (
-                <p className="text-sm leading-relaxed max-w-md mx-auto sm:mx-0" style={{ color: C.outline }}>
-                  {profile.bio}
-                </p>
-              )}
-
-              {/* Stats — desktop : chiffres épurés alignés JUSTE SOUS le pseudo /
-                  boutons (façon X), à droite de l'avatar. Masqués sur mobile
-                  (bloc mobile centré dédié plus bas). */}
-              <div className="hidden sm:flex items-baseline gap-6 mt-4">
-                {[
-                  { label: t("profilepage.posts"), value: fmt(stats.posts), kind: null },
-                  { label: t("profilepage.followers"),      value: fmt(stats.followers), kind: "followers" },
-                  { label: t("profilepage.following"),  value: fmt(stats.following), kind: "following" },
-                ].map((s) => {
-                  const clickable = s.kind && canViewContent;
-                  return (
-                    <button
-                      key={s.label}
-                      type="button"
-                      disabled={!clickable}
-                      onClick={() => clickable && setFollowModal({ kind: s.kind })}
-                      className={`flex items-baseline gap-1.5 ${clickable ? "hover:opacity-80 transition-opacity cursor-pointer" : "cursor-default"}`}
-                    >
-                      <span className="text-xl font-black text-white" style={{ fontFamily: "Space Grotesk, sans-serif" }}>
-                        {s.value}
-                      </span>
-                      <span className="text-sm font-medium" style={{ color: C.outline }}>
-                        {s.label}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-          </div>
+                </button></div>
         </div>
-      </div>
-
-      {/* Stats — mobile : chiffres épurés centrés (cohérent avec le hero centré). */}
-      <div className="sm:hidden flex items-center justify-center gap-7 px-5 pt-3">
-        {[
-          { label: t("profilepage.posts"), value: fmt(stats.posts), kind: null },
-          { label: t("profilepage.followers"),      value: fmt(stats.followers), kind: "followers" },
-          { label: t("profilepage.following"),  value: fmt(stats.following), kind: "following" },
-        ].map((s) => {
-          const clickable = s.kind && canViewContent;
-          return (
-            <button
-              key={s.label}
-              type="button"
-              disabled={!clickable}
-              onClick={() => clickable && setFollowModal({ kind: s.kind })}
-              className={`flex items-baseline gap-1.5 ${clickable ? "active:opacity-70" : ""}`}
-            >
-              <span className="text-base font-black text-white leading-tight" style={{ fontFamily: "Space Grotesk, sans-serif" }}>
-                {s.value}
-              </span>
-              <span className="text-[13px] font-medium" style={{ color: C.outline }}>
-                {s.label}
-              </span>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <h1 className="break-words text-[22px] font-extrabold leading-tight text-white">{[profile.first_name, profile.last_name].filter(Boolean).join(" ") || profile.display_name || profile.username}</h1>
+          {profile.is_premium && <span title={t("profilepage.premium_member")} className="material-symbols-outlined text-lg text-blue-400">workspace_premium</span>}
+          {profile.is_private && <Lock size={15} color={C.outline} />}
+        </div>
+        <p className="break-all text-sm text-zinc-400">@{profile.username}</p>
+        {profile.bio && <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-zinc-100">{profile.bio.split(/(https?:\/\/[^\s<]+[^\s<.,!?;:])/gi).map((part, index) => index % 2 ? <a key={index} href={part} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline">{part}</a> : part)}</p>}
+        {(profile.city || profile.location) && <p className="mt-2 flex items-center gap-1 text-sm text-zinc-400"><span className="material-symbols-outlined text-base" aria-hidden="true">location_on</span>{profile.city || profile.location}</p>}
+        <div className="mt-2 flex items-center gap-2 text-sm text-zinc-400">
+          {["posts", "followers", "following"].map((kind, index) => <Fragment key={kind}>
+            {index > 0 && <span aria-hidden="true">·</span>}
+            <button type="button" disabled={!user || !canViewContent || kind === "posts"} onClick={() => setFollowModal({ kind })} className="enabled:hover:underline">
+              <strong className="text-white">{fmt(stats[kind])}</strong> {t("profilepage." + kind)}
             </button>
-          );
-        })}
-      </div>
-
-      {/* ── Stats créateur (clips / vues / J'aime) ───────────────────────── */}
-      <div className="mt-5">
-        <CreatorStats userId={userId || user?.id} isOwn={isOwnProfile} />
-      </div>
-
-      {/* ── Parrainage (profil personnel) ─────────────────────────────────── */}
-      {isOwnProfile && (
-        <div className="px-4 mt-4">
-          <ReferralCard user={user} />
+          </Fragment>)}
         </div>
-      )}
+      <details className="mt-3 rounded-xl bg-black/30">
+        <summary className="cursor-pointer select-none px-4 py-2 text-xs font-semibold text-zinc-300 hover:text-white sm:px-5">{isOwnProfile ? "Statistiques & Parrainage" : "Statistiques"}</summary>
+        <CreatorStats userId={targetUserId || user?.id} isOwn={isOwnProfile} />
+        {isOwnProfile && <div className="px-4 pb-4 pt-2"><ReferralCard user={user} /></div>}
+      </details>
+        </div>
+      </section>
 
       {/* ── Tabs — épinglés en haut au scroll (position: fixed piloté en JS,
              car sticky CSS non fiable ici sur iOS). L'anchor reste dans le flux
              et réserve la hauteur quand les onglets passent en fixed. ────────── */}
-      <div ref={tabsAnchorRef} className="mt-6" style={{ height: tabsPinned ? tabsBarH : undefined }}>
+      <div ref={tabsAnchorRef} style={{ height: tabsPinned ? tabsBarH : undefined }}>
         <div
           ref={tabsBarRef}
-          className={`z-[55] ${tabsPinned ? "fixed left-0 right-0 lg:static" : "lg:sticky lg:top-0"}`}
+          className={`z-10 ${tabsPinned ? "fixed left-0 right-0 lg:static" : "lg:sticky lg:top-0"}`}
           style={{
             // Quand la barre Paramètres s'auto-masque au scroll, les onglets
             // remontent tout en haut (pas de bande vide) ; ils redescendent
             // sous la barre quand elle réapparaît.
-            top: tabsPinned ? (barHidden ? "env(safe-area-inset-top)" : "calc(env(safe-area-inset-top) + 48px)") : undefined,
+            top: tabsPinned ? (!isOwnProfile || barHidden ? "env(safe-area-inset-top)" : "calc(env(safe-area-inset-top) + 48px)") : undefined,
             transition: "top 0.3s ease",
             // Opaque une fois épinglé (masque le contenu qui défile dessous) ;
             // légèrement translucide dans le flux.
             background: tabsPinned ? C.surface : `${C.surface}d9`,
             backdropFilter: "blur(16px)", WebkitBackdropFilter: "blur(16px)",
-            borderTop: `1px solid ${C.outlineVariant}18`, borderBottom: `1px solid ${C.outlineVariant}18`,
           }}
         >
-        <div className="max-w-5xl mx-auto flex">
+        <div className="no-scrollbar mx-auto flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 py-2">
           {tabs.map(({ id, label, icon }) => {
             const active = activeTab === id;
             return (
               <button
                 key={id}
-                onClick={() => switchTab(id)}
-                className="flex-1 py-4 flex items-center justify-center gap-2 relative transition-all"
+                aria-pressed={active}
+                onClick={() => user || id === "posts" ? switchTab(id) : navigate(loginFor(window.location.pathname))}
+                className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-zinc-900 px-3 py-2 text-zinc-300 hover:bg-zinc-800 aria-pressed:bg-blue-950 aria-pressed:text-blue-100"
               >
                 <span
                   className="material-symbols-outlined text-lg"
@@ -583,12 +506,6 @@ export default function ProfilePage({ user, setUser }) {
                 >
                   {label}
                 </span>
-                {active && (
-                  <div
-                    className="absolute bottom-0 left-1/2 -translate-x-1/2 rounded-t-full"
-                    style={{ width: 56, height: 3, background: C.primaryContainer, boxShadow: `0 0 10px ${C.primaryContainer}cc` }}
-                  />
-                )}
               </button>
             );
           })}
@@ -597,7 +514,7 @@ export default function ProfilePage({ user, setUser }) {
       </div>
 
       {/* ── Content ───────────────────────────────────────────────────────── */}
-      <div className="max-w-5xl mx-auto px-4 py-8 pb-28 md:pb-8">
+      <div className="w-full px-3 pt-2 pb-24 sm:px-4 md:pb-8">
 
         {/* Private lock — cadenas SVG 100% personnalisé */}
         {!canViewContent ? (
@@ -644,6 +561,8 @@ export default function ProfilePage({ user, setUser }) {
 
         ) : (
           <>
+            {activeTab === "sorties" && <ProfileOutings targetUserId={targetUserId} own={isOwnProfile} />}
+            {activeTab === "clips" && (clipPosts.length ? clipPosts.map((post) => <PostCard key={post.id} post={post} currentUser={user} onUpdate={handlePostUpdate} onDelete={handlePostDelete} />) : <p className="p-8 text-center text-sm text-zinc-400">Aucun clip publié.</p>)}
             {/* ── Médias grid ───────────────────────────────────────────── */}
             {activeTab === "media" && (
               mediaPosts.length === 0 ? (
@@ -745,12 +664,12 @@ export default function ProfilePage({ user, setUser }) {
         )}
       </div>
 
-      <EditProfileModal open={showEditProfile} onClose={() => setShowEditProfile(false)} user={user} onUpdate={handleProfileUpdate} />
+      {user && <EditProfileModal open={showEditProfile} onClose={() => setShowEditProfile(false)} user={profile} onUpdate={handleProfileUpdate} />}
 
       {/* Sélecteur de montant de pourboire */}
       {showTip && (
         <TipModal
-          userId={userId}
+          userId={targetUserId}
           username={profile.username}
           canReceiveTips={!!profile.can_receive_tips}
           paypalReceivable={!!profile.paypal_receivable}
@@ -760,9 +679,9 @@ export default function ProfilePage({ user, setUser }) {
         />
       )}
 
-      {followModal && (
+      {followModal && validProfileId(targetUserId) && (
         <FollowListModal
-          userId={userId}
+          userId={targetUserId}
           kind={followModal.kind}
           title={followModal.kind === "followers" ? t("profilepage.followers") : t("profilepage.following")}
           currentUserId={user?.id}
@@ -780,6 +699,7 @@ export default function ProfilePage({ user, setUser }) {
 
       {/* Spinner keyframe */}
       <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-    </Layout>
+    </Shell>
   );
 }
+import UserAvatar from "../components/UserAvatar";

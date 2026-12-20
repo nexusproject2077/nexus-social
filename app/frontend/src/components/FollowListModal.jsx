@@ -2,9 +2,13 @@ import { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import axios from "axios";
 import { API } from "@/App";
-import { X, BadgeCheck } from "lucide-react";
+import { X } from "lucide-react";
 import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
+
+function hasValidId(id) {
+  return typeof id === "string" && Boolean(id.trim()) && !/^(undefined|null)$/i.test(id.trim());
+}
 
 const C = {
   surface:        "#0b1326",
@@ -33,21 +37,26 @@ export default function FollowListModal({
   const [busy, setBusy] = useState({});
 
   const load = useCallback(async () => {
+    if (!hasValidId(userId)) { setItems([]); setLoading(false); return; }
     try {
       setLoading(true);
-      const r = await axios.get(`${API}/users/${userId}/${kind}`);
-      setItems(r.data || []);
+      const r = await axios.get(`${API}/users/${encodeURIComponent(userId)}/${kind}`);
+      setItems(Array.isArray(r.data) ? r.data.filter((item) => hasValidId(item?.id) && typeof item.username === "string" && item.username.trim()) : []);
     } catch (err) {
       toast.error(err.response?.data?.detail || t("followlist.err_load"));
       setItems([]);
     } finally {
       setLoading(false);
     }
-  }, [userId, kind]);
+  }, [userId, kind, t]);
 
   useEffect(() => { load(); }, [load]);
 
-  const go = (id) => { onClose?.(); navigate(`/profile/${id}`); };
+  const go = (id) => {
+    if (!hasValidId(id)) return;
+    onClose?.();
+    navigate(`/profil/${encodeURIComponent(id)}`);
+  };
 
   const toggleFollow = async (target) => {
     setBusy((b) => ({ ...b, [target.id]: true }));
@@ -123,14 +132,15 @@ export default function FollowListModal({
                   )}
                   <div className="min-w-0">
                     <p className="text-sm font-bold text-white flex items-center gap-1 truncate">
-                      @{u.username}
+                      {u.name || u.username}
                     </p>
+                    <p className="truncate text-xs text-zinc-400">@{u.username}</p>
                     {u.bio && <p className="text-xs truncate" style={{ color: C.outline }}>{u.bio}</p>}
                   </div>
                 </button>
 
                 {/* Actions */}
-                {!u.is_self && (
+                {!u.is_self && u.id !== currentUserId && (
                   <div className="flex items-center gap-2 flex-shrink-0">
                     <button
                       disabled={busy[u.id]}

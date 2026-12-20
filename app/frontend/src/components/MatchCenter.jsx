@@ -1,8 +1,8 @@
 // Match Center — chronologie détaillée d'un match (données ESPN gratuites).
 // Design sombre premium, typo fine (Inter), icônes 100 % SVG (aucun emoji).
 // Événements domicile à GAUCHE de l'axe, extérieur à DROITE. Rafraîchi 60 s.
-import { useState, useEffect, useCallback } from "react";
-import { fetchMatchDetailsFromEspn } from "@/lib/espnClient";
+import { useState, useEffect, useCallback, useRef } from "react";
+import { fetchMatchDetailsFromEspn, localizeLeagueName } from "@/lib/espnClient";
 import MatchRoom from "@/components/MatchRoom";
 import i18n from "@/i18n";
 
@@ -117,6 +117,19 @@ const Side = ({ ev, align }) => {
 const HOME_C = "#3b82f6"; // domicile = bleu
 const AWAY_C = "#ef4444"; // extérieur = rouge
 
+const formatParisKickoff = (value) => {
+  const date = new Date(value || "");
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("fr-FR", {
+    timeZone: "Europe/Paris",
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(date).replace(/\.$/, "");
+};
+
 // Une ligne de stat : valeur domicile · libellé · valeur extérieur + barre
 // à deux segments proportionnels (façon capture X).
 function StatBar({ label, home, away }) {
@@ -142,40 +155,124 @@ function StatBar({ label, home, away }) {
   );
 }
 
-// Une colonne de composition (titulaires puis remplaçants).
-function LineupColumn({ players, accent, align }) {
-  const starters = players.filter((p) => p.starter);
-  const subs = players.filter((p) => !p.starter);
-  const right = align === "right";
-  const Row = (p, i) => (
-    <div key={i} className={`flex items-center gap-2 py-1 ${right ? "flex-row-reverse text-right" : ""}`}>
-      <span className="flex-shrink-0 flex items-center justify-center text-[10px] font-black tabular-nums rounded-md"
-        style={{ width: 20, height: 20, background: `${accent}22`, color: accent }}>{p.number || "·"}</span>
-      <div className="min-w-0">
-        <p className="text-[12px] leading-tight truncate" style={{ color: "#e6ecf7", fontWeight: 500 }}>{p.name}</p>
-        {p.position && <p className="text-[10px] leading-tight" style={{ color: "#6b7686" }}>{p.position}</p>}
-      </div>
-    </div>
-  );
-  return (
-    <div className="flex-1 min-w-0">
-      {starters.map(Row)}
-      {subs.length > 0 && (
-        <>
-          <p className={`text-[10px] font-bold uppercase tracking-wider mt-2 mb-1 ${right ? "text-right" : ""}`} style={{ color: "#5b6577" }}>
-            {i18n.t("matchcenter.subs")}
-          </p>
-          {subs.map(Row)}
-        </>
-      )}
-    </div>
-  );
+function playerKind(player) {
+  const position = String(player.position || "").toUpperCase();
+  if (/^(G|GK|GOALKEEPER)$/.test(position)) return "goalkeeper";
+  // ESPN distingue parfois un libéro (SW) du reste de la défense. Il doit
+  // occuper sa propre ligne, entre le milieu et les défenseurs : le fondre
+  // parmi les attaquants déforme notamment les 3-1-4-2.
+  if (/^(SW|LIB|LIBERO)$/.test(position)) return "sweeper";
+  if (/(DEFENDER|BACK|^(D|DF|CB|LB|RB|LWB|RWB|CD|CD-L|CD-R)$)/.test(position)) return "defense";
+  // Le meneur (AM) constitue une ligne offensive distincte. Le ranger avec
+  // les attaquants transforme à tort un 4-2-3-1 en 4-3-3.
+  if (/^(AM|AM-L|AM-R|CAM|OM|SS)$/.test(position)) return "attackingMidfield";
+  if (/(MIDFIELDER|^(M|MF|CM|DM|AM|LM|RM|WM|CM-L|CM-R)$)/.test(position)) return "midfield";
+  return "attack";
+}
+
+function orderAcrossPitch(players) {
+  const side = (player) => {
+    const position = String(player.position || "").toUpperCase();
+    if (/(^LB$|^LWB$|^LM$|^LW$)/.test(position)) return -2;
+    if (/(^RB$|^RWB$|^RM$|^RW$)/.test(position)) return 2;
+    if (/(^L|[- ]L$|LF)/.test(position)) return -1;
+    if (/(^R|[- ]R$|RF)/.test(position)) return 1;
+    return 0;
+  };
+  return [...players].sort((a, b) => side(a) - side(b) || (a.formationPlace || 99) - (b.formationPlace || 99));
+}
+
+function playerLineups(players, formation) {
+  const starters = players.filter((p) => p.starter).sort((a, b) => (a.formationPlace || 99) - (b.formationPlace || 99));
+  if (!starters.length) return [];
+  const goalkeeper = starters.find((p) => playerKind(p) === "goalkeeper") || starters[0];
+  const outfield = starters.filter((p) => p !== goalkeeper);
+  const shape = String(formation || "").split("-").map(Number).filter((n) => n > 0);
+  const defense = orderAcrossPitch(outfield.filter((p) => playerKind(p) === "defense"));
+  const midfield = orderAcrossPitch(outfield.filter((p) => playerKind(p) === "midfield"));
+  const attackingMidfield = orderAcrossPitch(outfield.filter((p) => playerKind(p) === "attackingMidfield"));
+  const sweepers = orderAcrossPitch(outfield.filter((p) => playerKind(p) === "sweeper"));
+  const attack = orderAcrossPitch(outfield.filter((p) => playerKind(p) === "attack"));
+  // Une formation comme 3-4-2-1 est découpée à partir des postes réels :
+  // 3 défenseurs, 4 milieux, puis 2 soutiens et 1 avant-centre.
+  const attackCount = attack.length;
+  const attackStart = shape.findIndex((_, index) => shape.slice(index).reduce((sum, value) => sum + value, 0) === attackCount);
+  const attackShape = attackStart >= 0 ? shape.slice(attackStart) : [attackCount];
+  const attackForFormation = attackShape.length > 1 ? [...attack].sort((a, b) => {
+    const isTip = (player) => /^(F|ST|CF)$/.test(String(player.position || "").toUpperCase());
+    return Number(isTip(a)) - Number(isTip(b));
+  }) : attack;
+  const attackRows = [];
+  let attackCursor = 0;
+  for (const count of attackShape) {
+    attackRows.push(attackForFormation.slice(attackCursor, attackCursor + count));
+    attackCursor += count;
+  }
+  const accounted = [...defense, ...midfield, ...attackingMidfield, ...sweepers, ...attack];
+  const unknown = outfield.filter((p) => !accounted.includes(p));
+  const rows = [...attackRows.reverse(), attackingMidfield, midfield, sweepers, defense, unknown].filter((row) => row.length);
+  rows.push([goalkeeper]);
+  const rowSpacing = 72 / Math.max(1, rows.length - 1);
+  return rows.flatMap((row, rowIndex) => row.map((player, index) => ({
+    player,
+    left: `${((index + 1) / (row.length + 1)) * 100}%`,
+    top: `${18 + rowIndex * rowSpacing}%`,
+  })));
+}
+
+function PitchPlayer({ entry, accent }) {
+  const { player, left, top } = entry;
+  const [photoFailed, setPhotoFailed] = useState(false);
+  const hasPhoto = !!player.photo && !photoFailed;
+  return <div className="absolute z-10 flex w-[66px] -translate-x-1/2 -translate-y-1/2 flex-col items-center text-center sm:w-[76px]" style={{ left, top }}>
+    <span className="relative flex h-10 w-10 items-center justify-center overflow-hidden rounded-full sm:h-12 sm:w-12" style={{ background: hasPhoto ? "#111827" : accent, border: `2px solid ${accent}`, boxShadow: `0 3px 12px ${accent}55` }}>
+      {hasPhoto && <img src={player.photo} alt="" className="h-full w-full object-cover" loading="lazy" onError={() => setPhotoFailed(true)} />}
+      {hasPhoto ? <span className="absolute bottom-0 right-0 flex h-4 min-w-4 items-center justify-center rounded-full px-0.5 text-[9px] font-black" style={{ background: accent, color: "#07111d" }}>{player.number || "·"}</span> : <span className="text-sm font-black tabular-nums" style={{ color: "#07111d" }}>{player.number || "·"}</span>}
+    </span>
+    <span className="mt-1 max-w-full truncate text-[10px] font-bold leading-tight text-white sm:text-[11px]">{player.name}</span>
+  </div>;
+}
+
+function TacticalPitch({ players, formation, accent }) {
+  const positions = playerLineups(players, formation);
+  return <div className="relative mx-auto w-full max-w-[460px] overflow-hidden rounded-2xl" style={{ aspectRatio: "0.69", background: "linear-gradient(135deg,#123923,#0d2c20 48%,#123923)", border: "1px solid rgba(255,255,255,0.18)" }}>
+    <svg className="absolute inset-0 h-full w-full opacity-45" viewBox="0 0 100 145" fill="none" aria-hidden>
+      <rect x="2" y="2" width="96" height="141" rx="2" stroke="white" strokeWidth="0.65" />
+      <path d="M2 72.5h96M50 54.5v36" stroke="white" strokeWidth="0.65" />
+      <circle cx="50" cy="72.5" r="14" stroke="white" strokeWidth="0.65" />
+      <circle cx="50" cy="72.5" r="0.9" fill="white" />
+      <path d="M25 2v18h50V2M25 143v-18h50v18M38 2v8h24V2M38 143v-8h24v8" stroke="white" strokeWidth="0.65" />
+      <circle cx="50" cy="16" r="0.8" fill="white" /><circle cx="50" cy="129" r="0.8" fill="white" />
+    </svg>
+    {positions.map((entry) => <PitchPlayer key={`${entry.player.name}-${entry.player.number}`} entry={entry} accent={accent} />)}
+  </div>;
+}
+
+function TacticalLineup({ lineups, match }) {
+  const [side, setSide] = useState("home");
+  const isHome = side === "home";
+  const players = lineups[side] || [];
+  const formation = isHome ? lineups.homeFormation : lineups.awayFormation;
+  const accent = isHome ? HOME_C : AWAY_C;
+  const name = isHome ? match?.home : match?.away;
+  const substitutes = players.filter((player) => !player.starter);
+  const selector = (value, club, clubLogo, clubFormation, clubAccent) => <button type="button" onClick={() => setSide(value)} className="flex min-w-0 flex-1 items-center justify-center gap-2 rounded-xl px-2 py-2 text-xs font-bold transition-colors" style={{ background: side === value ? `${clubAccent}33` : "rgba(255,255,255,0.05)", color: side === value ? "#fff" : "#9ca3af", border: `1px solid ${side === value ? clubAccent : "transparent"}` }}>
+    {clubLogo ? <img src={clubLogo} alt="" className="h-5 w-5 object-contain" /> : null}<span className="truncate">{club}</span><span className="text-[10px] opacity-80">{clubFormation || "—"}</span>
+  </button>;
+  return <div className="space-y-4">
+    <div className="text-center"><p className="text-base font-black text-white">Compositions</p><p className="mt-0.5 text-xs" style={{ color: "#9ca3af" }}>Choisis une équipe pour voir son onze sur le terrain.</p></div>
+    <div className="flex gap-2">{selector("home", match?.home, match?.home_logo, lineups.homeFormation, HOME_C)}{selector("away", match?.away, match?.away_logo, lineups.awayFormation, AWAY_C)}</div>
+    <div className="flex items-center justify-between px-1"><span className="text-sm font-bold text-white">{name}</span><span className="rounded-full px-2 py-1 text-[10px] font-black" style={{ color: accent, background: `${accent}1f` }}>{formation || "Formation indisponible"}</span></div>
+    <TacticalPitch players={players} formation={formation} accent={accent} />
+    {substitutes.length > 0 && <div><p className="mb-2 text-[11px] font-black uppercase tracking-wider" style={{ color: "#9ca3af" }}>Banc · Remplaçants</p><div className="grid grid-cols-1 gap-1 sm:grid-cols-2">{substitutes.map((player) => <div key={`${player.name}-${player.number}`} className="flex items-center gap-2 rounded-xl px-2 py-2" style={{ background: "rgba(255,255,255,0.045)" }}>{player.photo ? <img src={player.photo} alt="" className="h-7 w-7 rounded-full object-cover" loading="lazy" onError={(e) => { e.currentTarget.style.display = "none"; }} /> : <span className="h-7 w-7 rounded-full" style={{ background: `${accent}44` }} />}<span className="flex h-5 min-w-5 items-center justify-center rounded text-[10px] font-black" style={{ background: `${accent}22`, color: accent }}>{player.number || "·"}</span><span className="min-w-0 flex-1 truncate text-xs font-semibold text-white">{player.name}</span></div>)}</div></div>}
+  </div>;
 }
 
 export default function MatchCenter({ match, onClose, currentUser }) {
   const [detail, setDetail] = useState(null);
   const [roomOpen, setRoomOpen] = useState(false);
   const [tab, setTab] = useState("events"); // events | stats | lineup
+  const contentRef = useRef(null);
   const eventId = match?.id;
   const slug = match?.league_slug;
 
@@ -202,8 +299,17 @@ export default function MatchCenter({ match, onClose, currentUser }) {
     return () => clearInterval(iv);
   }, [load]);
 
+  // Chaque onglet doit commencer en haut : sans cela, la composition pouvait
+  // hériter du défilement des événements et se retrouver coupée sous les tabs.
+  useEffect(() => { contentRef.current?.scrollTo?.({ top: 0 }); }, [tab]);
+
   const h = { ...match, ...(detail?.header || {}) };
   const live = h.state === "in";
+  const matchStatus = live
+    ? (h.clock || i18n.t("matchcenter.in_progress"))
+    : h.state === "pre"
+      ? formatParisKickoff(h.date)
+      : (h.detail || "");
   const events = detail?.events || [];
   const ordered = [...events].reverse(); // le plus récent en haut
   const stats = detail?.stats || [];
@@ -220,13 +326,13 @@ export default function MatchCenter({ match, onClose, currentUser }) {
     <div className="fixed inset-0 z-[75] flex items-end sm:items-center justify-center sm:p-4"
       style={{ background: "rgba(2,6,20,0.82)", fontFamily: INTER }}
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className="w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl overflow-hidden flex flex-col"
-        style={{ background: "#0b1220", border: "1px solid rgba(255,255,255,0.08)", maxHeight: "88vh" }}>
+      <div className="w-full h-[100dvh] sm:h-auto sm:max-w-3xl rounded-none sm:rounded-3xl overflow-hidden flex flex-col"
+        style={{ background: "#0b1220", border: "1px solid rgba(255,255,255,0.08)", maxHeight: "100dvh" }}>
 
         {/* En-tête : équipes + score */}
-        <div className="px-5 pt-5 pb-4 flex-shrink-0" style={{ background: "linear-gradient(180deg,#111a2e,#0b1220)", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
+        <div className="nexus-safe-header px-5 pb-4 flex-shrink-0" style={{ background: "linear-gradient(180deg,#111a2e,#0b1220)", borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
           <div className="flex items-center justify-between mb-3">
-            <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: "#6b7686" }}>{match?.league}</span>
+            <span className="text-[10px] font-bold uppercase tracking-widest" style={{ color: "#6b7686" }}>{localizeLeagueName(match?.league_slug, match?.league)}</span>
             <button onClick={onClose} className="w-8 h-8 -mr-1 flex items-center justify-center rounded-full active:scale-90 transition-transform" aria-label={i18n.t("matchcenter.close")}>
               <span className="material-symbols-outlined" style={{ color: "#9fb0c8", fontSize: 22 }}>close</span>
             </button>
@@ -244,7 +350,7 @@ export default function MatchCenter({ match, onClose, currentUser }) {
               </div>
               <span className="text-[11px] font-bold mt-1 flex items-center gap-1" style={{ color: live ? NEON : "#8b96a8" }}>
                 {live && <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: NEON }} />}
-                {live ? (h.clock || i18n.t("matchcenter.in_progress")) : (h.detail || "")}
+                {matchStatus}
               </span>
             </div>
             <div className="flex-1 flex flex-col items-center gap-1.5 min-w-0">
@@ -270,7 +376,7 @@ export default function MatchCenter({ match, onClose, currentUser }) {
         </div>
 
         {/* Contenu de l'onglet — seule cette zone défile (scroll confiné). */}
-        <div className="relative overflow-y-auto no-scrollbar px-4 py-5"
+        <div ref={contentRef} className="nexus-safe-scroll relative overflow-y-auto no-scrollbar px-4 py-5"
           style={{ flex: 1, overscrollBehavior: "contain", WebkitOverflowScrolling: "touch" }}
           onTouchMove={(e) => e.stopPropagation()}>
           {detail === null ? (
@@ -312,10 +418,7 @@ export default function MatchCenter({ match, onClose, currentUser }) {
             !lineups ? (
               <p className="text-center text-sm py-10" style={{ color: "#6b7686", fontWeight: 300 }}>{i18n.t("matchcenter.no_lineup")}</p>
             ) : (
-              <div className="flex gap-4">
-                <LineupColumn players={lineups.home} accent={HOME_C} />
-                <LineupColumn players={lineups.away} accent={AWAY_C} align="right" />
-              </div>
+              <TacticalLineup lineups={lineups} match={h} />
             )
           )}
         </div>

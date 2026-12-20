@@ -1,3 +1,5 @@
+import { OutingPicker } from "./CreatePostModal";
+import { outingDate } from "./OutingAttachment";
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
@@ -101,6 +103,9 @@ export default function ClipPublishScreen({ previewUrl, uploading, progress, onC
   const [euBlocked, setEuBlocked] = useState(false);
   const [location, setLocation] = useState("");
   const [link, setLink] = useState("");
+  const [outing, setOuting] = useState(null);
+  const [pickingOuting, setPickingOuting] = useState(false);
+  const [duration, setDuration] = useState(null);
   const [cover, setCover] = useState(null); // data URL de la couverture choisie
   const [allowComments, setAllowComments] = useState(true);
   const [allowRemix, setAllowRemix] = useState(false);
@@ -134,7 +139,7 @@ export default function ClipPublishScreen({ previewUrl, uploading, progress, onC
 
   const submit = (isDraft) => onPublish({
     caption: caption.trim(), visibility, euBlocked,
-    location: location.trim(), link: link.trim(), cover,
+    location: location.trim(), link: link.trim(), cover, duration, attachedEventId: outing?.id,
     allowComments, allowRemix, mature, aiGenerated, isDraft,
   });
 
@@ -161,7 +166,7 @@ export default function ClipPublishScreen({ previewUrl, uploading, progress, onC
             className="flex-shrink-0 relative overflow-hidden rounded-2xl"
             style={{ width: 96, height: 132, background: "#000", border: `1px solid ${C.outlineVar}` }}>
             {cover ? <img src={cover} alt="" className="w-full h-full object-cover" />
-              : previewUrl ? <video src={previewUrl} className="w-full h-full object-cover" muted playsInline preload="metadata" />
+              : previewUrl ? <video src={previewUrl} className="w-full h-full object-cover" muted playsInline preload="metadata" onLoadedMetadata={event => setDuration(event.currentTarget.duration)} />
               : null}
             <span className="absolute bottom-0 inset-x-0 py-1.5 text-[11px] font-bold text-center text-white" style={{ background: "linear-gradient(180deg,transparent,rgba(0,0,0,0.75))" }}>
               {t("clips.edit_cover")}
@@ -188,6 +193,10 @@ export default function ClipPublishScreen({ previewUrl, uploading, progress, onC
           <NavRow icon={<IPrivacy />} label={t("clips.privacy_settings")} onClick={() => setSheet("privacy")} />
           <NavRow icon={<IOptions />} label={t("clips.more_options")} onClick={() => setSheet("more")} />
         </div>
+        <div className="mb-4 flex flex-wrap items-center gap-2">
+        <button type="button" onClick={() => setPickingOuting(true)} className="rounded-full border border-white/20 bg-black px-4 py-2 text-sm text-white">{outing ? outing.title + " · " + outingDate(outing) : "Lier une sortie"}</button>
+        {outing && <button type="button" onClick={() => setOuting(null)} className="rounded-full bg-black px-3 py-2 text-sm text-zinc-300">Retirer</button>}
+      </div>
         <div className="h-3" style={{ borderTop: `1px solid ${C.outlineVar}` }} />
       </div>
 
@@ -282,6 +291,7 @@ export default function ClipPublishScreen({ previewUrl, uploading, progress, onC
         </Sheet>
       )}
 
+      {pickingOuting && <OutingPicker onClose={() => setPickingOuting(false)} onSelect={event => { setOuting(event); setPickingOuting(false); }} />}
       {sheet === "cover" && (
         <Sheet title={t("clips.edit_cover")} onClose={() => setSheet(null)}>
           <div className="flex flex-col items-center pb-1">

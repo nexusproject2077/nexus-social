@@ -1,386 +1,95 @@
-import { useState, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
-import { useTranslation } from "react-i18next";
+import { uploadMedia } from "@/lib/uploadImage";
+import OutingAttachment, { outingDate } from "./OutingAttachment";
+import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import { API } from "@/App";
-import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import { Input } from "@/components/ui/input";
-import { Image, Video, X } from "lucide-react";
+import { AtSign, BadgeCheck, BarChart3, CalendarClock, Check, Flag, Globe2, Image, Link2, MapPin, Plus, Quote, Radio, Search, Ticket, UserRoundCheck, UsersRound, Video, X } from "lucide-react";
 import { toast } from "sonner";
 
-export default function CreatePostModal({ open, onClose, onPostCreated }) {
-  const navigate = useNavigate();
-  const { t } = useTranslation();
-  const [content, setContent] = useState("");
-  const [media, setMedia] = useState(null);
-  const [mediaPreview, setMediaPreview] = useState(null);
-  const [mediaType, setMediaType] = useState(null);
-  const [loading, setLoading] = useState(false);
-  const [mode, setMode] = useState("post"); // "post" | "story" | "poll"
-  const [pollOptions, setPollOptions] = useState(["", ""]);
-  const [affiliateLink, setAffiliateLink] = useState("");
+const LIMIT = 275, MAX_IMAGES = 4, MAX_FILE_MB = 25, MAX_TOTAL_MB = 18;
+const PLACES = ["Troyes, France", "Les Noës-près-Troyes, France", "Saint-André-les-Vergers, France", "Sainte-Savine, France", "La Chapelle-Saint-Luc, France", "La Rivière-de-Corps, France", "Rosières-près-Troyes, France", "Saint-Julien-les-Villas, France", "Pont-Sainte-Marie, France"];
+const REPLIES = [["everyone", "Tout le monde", "Tous les membres peuvent répondre", Globe2], ["following", "Les comptes que vous suivez", "Uniquement les comptes suivis", UserRoundCheck], ["mutual", "Comptes que vous suivez et qui vous suivent", "Abonnements mutuels uniquement", UsersRound], ["mentioned", "Seuls les comptes que vous mentionnez", "Ajoutez @nom dans votre publication", AtSign], ["verified", "Comptes certifiés", "Comptes vérifiés uniquement", BadgeCheck]];
+const localDateTime = (time) => new Date(time - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+const readFile = (file) => new Promise((resolve, reject) => { const reader = new FileReader(); reader.onloadend = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); });
 
-  const updateOption = (i, value) =>
-    setPollOptions((opts) => opts.map((o, idx) => (idx === i ? value : o)));
-  const addOption = () =>
-    setPollOptions((opts) => (opts.length >= 6 ? opts : [...opts, ""]));
-  const removeOption = (i) =>
-    setPollOptions((opts) => (opts.length <= 2 ? opts : opts.filter((_, idx) => idx !== i)));
+function Avatar({ user }) { const source = user?.profile_pic || user?.avatar_url || user?.avatar || user?.photoURL || user?.picture; return <div className="h-11 w-11 shrink-0 rounded-full p-[2px]" style={{ background: "linear-gradient(135deg,#17233d,#1e3a5f,#3b82f6)", boxShadow: "0 0 9px rgba(34,211,238,.28)" }}>{source ? <img src={source} alt="Votre photo de profil" className="h-full w-full rounded-full object-cover" style={{ border: "2px solid #050505" }} /> : <div className="flex h-full w-full items-center justify-center rounded-full text-base font-black text-black" style={{ background: "linear-gradient(135deg,#dbeafe,#3b82f6)", border: "2px solid #050505" }}>{user?.username?.[0]?.toUpperCase() || "?"}</div>}</div>; }
+function Counter({ remaining, onAddThread, canAddThread }) { const ratio = Math.max(0, Math.min(1, (LIMIT - Math.max(remaining, 0)) / LIMIT)), color = remaining < 0 ? "#ef4444" : remaining <= 20 ? "#facc15" : "#fff", circle = 2 * Math.PI * 14; return <div className="flex items-center gap-2"><div className="relative h-9 w-9 shrink-0"><svg viewBox="0 0 36 36" className="h-9 w-9 -rotate-90"><circle cx="18" cy="18" r="14" fill="none" stroke="rgba(148,163,184,.45)" strokeWidth="3" /><circle cx="18" cy="18" r="14" fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeDasharray={circle} strokeDashoffset={circle * (1 - ratio)} /></svg>{remaining <= 20 && <span className="absolute inset-0 flex items-center justify-center text-[11px] font-semibold" style={{ color }}>{remaining}</span>}</div><button type="button" disabled={!canAddThread} onClick={onAddThread} aria-label="Ajouter un autre post" title="Ajouter un autre post" className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white text-black transition disabled:bg-zinc-800 disabled:text-zinc-500 disabled:opacity-70"><Plus className="h-5 w-5" /></button></div>; }
+function Tool({ label, onClick, children, text }) { if (label === "Lien") return null; return <button type="button" onClick={onClick} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition hover:bg-white/10 active:scale-90 last:mr-24" aria-label={label} title={label}>{text ? <span className="text-xs font-bold">{text}</span> : children}</button>; }
+function Toggle({ checked, onChange, label }) { return <button type="button" role="switch" aria-label={label} aria-checked={checked} onClick={() => onChange(!checked)} className={`relative h-10 w-16 shrink-0 rounded-full transition-colors ${checked ? "bg-white" : "bg-zinc-700"}`}><span className={`absolute top-1 h-8 w-8 rounded-full transition-[left,background-color] ${checked ? "bg-black" : "bg-white"}`} style={{ left: checked ? "calc(100% - 2.25rem)" : "0.25rem" }} /></button>; }
+function Sheet({ title, onClose, children }) {
+  useEffect(() => { const closeOnEscape = (event) => { if (event.key === "Escape") onClose?.(); }; document.addEventListener("keydown", closeOnEscape); return () => document.removeEventListener("keydown", closeOnEscape); }, [onClose]);
+  return <div className="fixed inset-0 z-[100] flex items-end bg-black/85 p-0 pt-safe sm:items-center sm:justify-center sm:p-6" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose?.(); }} role="presentation"><section role="dialog" aria-modal="true" aria-label={title} className="max-h-[min(86dvh,calc(100dvh-var(--nexus-safe-top)))] w-full max-w-full overflow-y-auto rounded-t-3xl border border-white/10 bg-[#050505] p-5 pb-[max(1.5rem,var(--nexus-safe-bottom))] shadow-2xl shadow-black sm:max-w-2xl sm:rounded-2xl sm:p-6" onPointerDown={(event) => event.stopPropagation()}><div className="sticky -top-5 z-10 -mx-5 mb-4 flex items-center justify-between border-b border-white/10 bg-[#050505] px-5 py-4 sm:-top-6 sm:-mx-6 sm:px-6"><h3 className="pr-4 text-lg font-bold">{title}</h3><button type="button" onClick={onClose} aria-label={`Fermer : ${title}`} className="shrink-0 rounded-full p-2 text-white hover:bg-white/10"><X /></button></div>{children}</section></div>;
+}
+function QuotePreview({ post, onRemove }) { return post ? <article className="ml-14 mt-4 rounded-2xl border border-white/15 p-3"><button type="button" onClick={onRemove} className="float-right rounded-full p-1 text-slate-400 hover:bg-white/10"><X className="h-4 w-4" /></button><p className="text-sm font-bold">{post.author_username}</p><p className="mt-1 line-clamp-3 text-sm text-slate-300">{post.content || "Publication avec média"}</p>{post.media_url && <img src={post.media_url} alt="Aperçu de la publication citée" className="mt-2 max-h-32 rounded-xl object-cover" />}</article> : null; }
 
-  const MAX_VIDEO_SECONDS = 60;   // Nexus Clips = vidéos courtes
-  const MAX_FILE_MB = 25;
-
-  const readAndSet = (file, type) => {
-    setMedia(file);
-    setMediaType(type);
-    const reader = new FileReader();
-    reader.onloadend = () => setMediaPreview(reader.result);
-    reader.readAsDataURL(file);
-  };
-
-  const handleMediaChange = (e) => {
-    const file = e.target.files[0];
-    if (!file) return;
-
-    if (file.size > MAX_FILE_MB * 1024 * 1024) {
-      toast.error(t("compose.err_file_too_big", { max: MAX_FILE_MB }));
-      e.target.value = "";
-      return;
-    }
-
-    if (file.type.startsWith('image')) {
-      readAndSet(file, 'image');
-    } else if (file.type.startsWith('video')) {
-      // Vérifier la durée : on n'accepte que les vidéos courtes
-      const url = URL.createObjectURL(file);
-      const probe = document.createElement('video');
-      probe.preload = 'metadata';
-      probe.onloadedmetadata = () => {
-        URL.revokeObjectURL(url);
-        if (probe.duration > MAX_VIDEO_SECONDS + 0.5) {
-          toast.error(t("compose.err_video_too_long", { s: MAX_VIDEO_SECONDS }));
-          e.target.value = "";
-          return;
-        }
-        readAndSet(file, 'video');
-      };
-      probe.onerror = () => {
-        URL.revokeObjectURL(url);
-        toast.error(t("compose.err_video_unreadable"));
-        e.target.value = "";
-      };
-      probe.src = url;
-    }
-  };
-
-  const handleRemoveMedia = () => {
-    setMedia(null);
-    setMediaPreview(null);
-    setMediaType(null);
-  };
-
-  const resetForm = () => {
-    setContent("");
-    setMedia(null);
-    setMediaPreview(null);
-    setMediaType(null);
-    setPollOptions(["", ""]);
-    setAffiliateLink("");
-    setMode("post");
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    // --- Story : média obligatoire, publié vers /stories (expire en 24h) ---
-    if (mode === "story") {
-      if (!mediaPreview) {
-        toast.error(t("compose.err_story_media_required"));
-        return;
-      }
-      setLoading(true);
-      try {
-        const form = new FormData();
-        form.append("media_type", mediaType);
-        form.append("media_url", mediaPreview); // base64 (CAS URL du backend)
-        await axios.post(`${API}/stories`, form);
-        toast.success(t("compose.story_published"));
-        resetForm();
-        onClose?.();
-      } catch (error) {
-        console.error("Erreur création story:", error);
-        toast.error(error.response?.data?.detail || t("compose.err_story_publish"));
-      } finally {
-        setLoading(false);
-      }
-      return;
-    }
-
-    // --- Post / Sondage ---
-    if (!content.trim()) {
-      toast.error(mode === "poll" ? t("compose.err_poll_question") : t("compose.err_content_empty"));
-      return;
-    }
-
-    let poll_options = null;
-    if (mode === "poll") {
-      poll_options = pollOptions.map((o) => o.trim()).filter(Boolean);
-      if (poll_options.length < 2) {
-        toast.error(t("compose.err_poll_options"));
-        return;
-      }
-    }
-
-    setLoading(true);
-    try {
-      // ✅ IMPORTANT: Envoie du JSON au lieu de FormData
-      const postData = {
-        content: content,
-        media_type: mediaType || null,
-        media_url: mediaPreview || null, // Base64 string
-        poll_options, // null pour un post simple
-        affiliate_link: affiliateLink.trim() || null,
-      };
-
-      const response = await axios.post(`${API}/posts`, postData, {
-        headers: {
-          'Content-Type': 'application/json',
-        },
-      });
-
-      onPostCreated(response.data);
-      resetForm();
-      toast.success(mode === "poll" ? t("compose.poll_published") : t("compose.post_published"));
-    } catch (error) {
-      console.error("Erreur création post:", error);
-      toast.error(error.response?.data?.detail || t("compose.err_post_create"));
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Verrouille le scroll de l'arrière-plan + ferme sur Échap quand ouvert.
+export function OutingPicker({ onClose, onSelect }) {
+  const [mine, setMine] = useState(false);
+  const [query, setQuery] = useState("");
+  const [result, setResult] = useState(null);
   useEffect(() => {
-    if (!open) return;
-    const onKey = (e) => { if (e.key === "Escape") onClose?.(); };
-    document.addEventListener("keydown", onKey);
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => { document.removeEventListener("keydown", onKey); document.body.style.overflow = prev; };
-  }, [open, onClose]);
+    const controller = new AbortController();
+    setResult(null);
+    const timer = setTimeout(() => {
+      axios.get(API + "/events", { params: { q: query.trim(), mine: mine ? 1 : undefined }, signal: controller.signal })
+        .then(({ data }) => { if (!controller.signal.aborted) setResult({ events: Array.isArray(data) ? data : [] }); })
+        .catch(() => { if (!controller.signal.aborted) setResult({ error: true }); });
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [mine, query]);
+  return <Sheet title="Joindre une sortie" onClose={onClose}>
+    <div className="mb-3 flex flex-wrap gap-2">
+      {[false, true].map((value) => <button type="button" key={String(value)} aria-pressed={mine === value} onClick={() => setMine(value)} className="rounded-full border border-white/15 px-3 py-2 text-sm aria-pressed:bg-white aria-pressed:text-black">{value ? "Mes sorties" : "À venir"}</button>)}
+    </div>
+    <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Rechercher une sortie" aria-label="Rechercher une sortie" className="w-full rounded-xl border border-white/15 bg-zinc-900 px-3 py-2" />
+    {result?.events?.length ? result.events.map((event) => <button type="button" key={event.id} onClick={() => onSelect(event)} className="block w-full border-b border-white/10 p-3 text-left hover:bg-white/5">
+      <strong className="block">{event.title}</strong><span className="text-xs text-zinc-400">{[outingDate(event), event.venue_name].filter(Boolean).join(" · ")}</span>
+    </button>) : <p className="p-4 text-sm text-zinc-400">{!result ? "Chargement…" : result.error ? "Sorties indisponibles." : "Aucune sortie trouvée."}</p>}
+  </Sheet>;
+}
 
+export default function CreatePostModal({ open, onClose, onPostCreated, currentUser }) {
+  const [content, setContent] = useState(""), [threadParts, setThreadParts] = useState([]), [media, setMedia] = useState([]), [poll, setPoll] = useState(null), [pollDuration, setPollDuration] = useState("1 jour"), [link, setLink] = useState(""), [showLink, setShowLink] = useState(false), [replyPolicy, setReplyPolicy] = useState("everyone"), [replyOpen, setReplyOpen] = useState(false), [scheduleOpen, setScheduleOpen] = useState(false), [scheduleAt, setScheduleAt] = useState(""), [locationOpen, setLocationOpen] = useState(false), [placeQuery, setPlaceQuery] = useState(""), [place, setPlace] = useState(""), [disclosureOpen, setDisclosureOpen] = useState(false), [paidPartnership, setPaidPartnership] = useState(false), [aiGenerated, setAiGenerated] = useState(false), [quoteOpen, setQuoteOpen] = useState(false), [quotePosts, setQuotePosts] = useState([]), [quoteLoading, setQuoteLoading] = useState(false), [quotePost, setQuotePost] = useState(null), [keyboardOffset, setKeyboardOffset] = useState(0), [loading, setLoading] = useState(false);
+  const [outingOpen, setOutingOpen] = useState(false), [outing, setOuting] = useState(null);
+  const textRef = useRef(null), imageRef = useRef(null), videoRef = useRef(null), gifRef = useRef(null);
+  const remaining = LIMIT - content.replace(/[\r\n]/g, "").length, threadTail = threadParts.length ? threadParts[threadParts.length - 1].content : content, canAddThread = Boolean(threadTail.trim()), reply = REPLIES.find(([id]) => id === replyPolicy) || REPLIES[0], ReplyIcon = reply[3], canSubmit = Boolean(content.trim() || media.length || quotePost || outing || poll) && remaining >= 0 && threadParts.every((part) => part.content.trim() && LIMIT - part.content.replace(/[\r\n]/g, "").length >= 0) && !loading;
+  const suggestedPlaces = useMemo(() => PLACES.filter((item) => item.toLowerCase().includes(placeQuery.toLowerCase())), [placeQuery]);
+
+  useEffect(() => { if (!open) return undefined; const oldOverflow = document.body.style.overflow, update = () => { const viewport = window.visualViewport; setKeyboardOffset(viewport ? Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop) : 0); }; document.body.style.overflow = "hidden"; window.visualViewport?.addEventListener("resize", update); window.visualViewport?.addEventListener("scroll", update); update(); const timer = setTimeout(() => textRef.current?.focus(), 120); return () => { document.body.style.overflow = oldOverflow; clearTimeout(timer); window.visualViewport?.removeEventListener("resize", update); window.visualViewport?.removeEventListener("scroll", update); }; }, [open]);
+  const reset = () => { setOuting(null); setOutingOpen(false); setContent(""); setThreadParts([]); setMedia([]); setPoll(null); setLink(""); setShowLink(false); setPlace(""); setPaidPartnership(false); setAiGenerated(false); setQuotePost(null); setScheduleAt(""); };
+  const addThreadPart = () => { if (!canAddThread) return; setThreadParts((parts) => [...parts, { id: crypto.randomUUID(), content: "" }]); };
+  const chooseMedia = async (event) => { const files = Array.from(event.target.files || []); event.target.value = ""; const valid = files.filter((file) => file.size <= MAX_FILE_MB * 1024 * 1024); if (!valid.length) return toast.error(`Chaque fichier doit faire moins de ${MAX_FILE_MB} Mo.`); if (valid[0].type.startsWith("video")) { try { setMedia([{ file: valid[0], type: "video", preview: await readFile(valid[0]) }]); } catch { toast.error("Impossible de lire cette vidéo."); } return; } const existing = media.filter((item) => item.type === "image"); let size = existing.reduce((sum, item) => sum + item.file.size, 0); const selected = valid.filter((file) => { if (!file.type.startsWith("image") || existing.length >= MAX_IMAGES || size + file.size > MAX_TOTAL_MB * 1024 * 1024) return false; size += file.size; existing.push({ file }); return true; }); if (!selected.length) return toast.error(`Maximum ${MAX_IMAGES} photos et ${MAX_TOTAL_MB} Mo au total.`); try { const next = await Promise.all(selected.map(async (file) => ({ file, type: "image", preview: await readFile(file) }))); setMedia((current) => [...current.filter((item) => item.type === "image"), ...next].slice(0, MAX_IMAGES)); } catch { toast.error("Impossible de lire cette image."); } };
+  const openQuotes = async () => { setQuoteOpen(true); setQuoteLoading(true); try { const [feed, saved] = await Promise.all([axios.get(`${API}/posts/feed`), axios.get(`${API}/posts/saved`)]), rows = [...(saved.data || []), ...(feed.data || [])]; setQuotePosts([...new Map(rows.filter((post) => post?.id).map((post) => [post.id, post])).values()].slice(0, 60)); } catch { toast.error("Impossible de charger les publications à citer."); } finally { setQuoteLoading(false); } };
+  const submit = async (event) => { event.preventDefault(); if (!canSubmit) return; const options = poll?.options?.map((item) => item.trim()).filter(Boolean) || []; if (poll && options.length < 2) return toast.error("Ajoutez au moins deux réponses au sondage."); const scheduled = scheduleAt ? new Date(scheduleAt) : null; if (scheduled && (Number.isNaN(scheduled.getTime()) || scheduled.getTime() <= Date.now() + 30000)) return toast.error("Choisissez une date et une heure à venir."); if (scheduled && threadParts.length) return toast.error("La programmation d'un fil complet arrivera prochainement."); setLoading(true); try { const urls = await Promise.all(media.map(item => uploadMedia(item.file, item.type))); const data = { content, attached_event_id: outing?.id, media_type: media[0]?.type || null, media_url: urls[0] || null, media_urls: media[0]?.type === "image" ? urls : [], poll_options: options.length ? options : null, poll_duration: poll ? pollDuration : null, affiliate_link: link.trim() || null, reply_policy: replyPolicy, location: place || null, quoted_post_id: quotePost?.id || null, paid_partnership: paidPartnership, ai_generated: aiGenerated }; const response = threadParts.length ? await axios.post(`${API}/posts/thread`, { posts: [data, ...threadParts.map((part) => ({ content: part.content, reply_policy: replyPolicy }))] }) : await axios.post(`${API}${scheduled ? "/posts/scheduled" : "/posts"}`, scheduled ? { ...data, scheduled_at: scheduled.toISOString() } : data); if (!scheduled) onPostCreated?.(threadParts.length ? response.data?.posts?.[0] : response.data); if (!scheduled) window.dispatchEvent(new Event("nexus-post-changed")); reset(); onClose?.(); toast.success(threadParts.length ? "Fil publié." : scheduled ? "Publication programmée." : "Publication partagée."); } catch (error) { toast.error(error.response?.data?.detail || (!error.isAxiosError && error.message) || "Impossible de publier pour le moment."); } finally { setLoading(false); } };
   if (!open) return null;
-
-  const title = mode === "story" ? t("compose.title_story") : mode === "poll" ? t("compose.title_poll") : t("compose.title_default");
-  const canSubmit = mode === "story" ? !!mediaPreview : !!content.trim();
-
-  return (
-    // Plein écran sur mobile (vraie page), fenêtre centrée sur PC.
-    <div
-      className="fixed inset-0 z-[60] flex sm:items-center sm:justify-center sm:p-4"
-      style={{ background: "rgba(2,6,20,0.85)" }}
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose?.(); }}
-    >
-      <div
-        className="relative flex flex-col w-full bg-[#0b1326] text-white overflow-hidden
-                   h-[100dvh] sm:h-auto sm:max-h-[90vh] sm:max-w-lg sm:rounded-2xl sm:border sm:border-slate-800"
-      >
-        {/* Barre supérieure : fermer · titre · Publier (façon X) */}
-        <div className="flex items-center gap-3 px-4 h-14 border-b border-slate-800 flex-shrink-0"
-             style={{ paddingTop: "env(safe-area-inset-top)" }}>
-          <button type="button" onClick={onClose} data-testid="cancel-post-button"
-                  className="w-9 h-9 -ml-1 flex items-center justify-center rounded-full hover:bg-slate-800">
-            <X className="w-5 h-5" />
-          </button>
-          <h2 className="text-base font-bold flex-1 truncate">{title}</h2>
-          <Button
-            type="submit"
-            form="create-post-form"
-            disabled={loading || !canSubmit}
-            className="rounded-full px-5 h-9 bg-gradient-to-r from-cyan-500 to-blue-500 hover:from-cyan-600 hover:to-blue-600 text-slate-900 font-bold disabled:opacity-50"
-            data-testid="submit-post-button"
-          >
-            {loading ? "…" : t("compose.publish")}
-          </Button>
-        </div>
-
-        <form id="create-post-form" onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* Mode selector : Post / Story / Sondage */}
-          <div className="flex gap-2">
-            {[
-              { key: "post", label: t("compose.mode_post"), icon: "article" },
-              { key: "story", label: t("compose.mode_story"), icon: "auto_stories" },
-              { key: "poll", label: t("compose.mode_poll"), icon: "bar_chart" },
-            ].map(({ key, label, icon }) => (
-              <button
-                key={key}
-                type="button"
-                data-testid={`mode-${key}`}
-                onClick={() => setMode(key)}
-                className={`flex-1 flex items-center justify-center gap-1.5 py-2 rounded-lg text-sm font-bold transition-colors ${
-                  mode === key
-                    ? "bg-gradient-to-r from-cyan-500 to-blue-500 text-slate-900"
-                    : "bg-slate-800 text-slate-400 hover:bg-slate-700"
-                }`}
-              >
-                <span className="material-symbols-outlined text-base">{icon}</span>
-                {label}
-              </button>
-            ))}
+  const toolbarStyle = { paddingBottom: "max(var(--nexus-safe-bottom), .5rem)", transform: `translateY(-${keyboardOffset}px)` };
+  return <div className="fixed inset-0 z-[80] flex bg-black/75 sm:items-center sm:justify-center sm:p-6" onMouseDown={(event) => event.target === event.currentTarget && onClose?.()}><section className="relative flex h-[100dvh] w-full max-w-full flex-col overflow-hidden bg-black text-white sm:h-auto sm:min-h-0 sm:w-[min(94vw,44rem)] sm:max-h-[min(84dvh,42rem)] sm:rounded-2xl sm:border sm:border-white/10 sm:shadow-2xl sm:shadow-black/70">
+    <header className="composer-safe-header flex min-h-16 items-center gap-3 border-b border-white/10 px-4 pb-2 sm:px-6"><button type="button" onClick={onClose} className="rounded-full p-2 hover:bg-white/10"><X className="h-5 w-5" /></button><b className="flex-1">Quoi de neuf&nbsp;?</b><button type="submit" form="nexus-post-composer" disabled={!canSubmit} className="rounded-full bg-white px-5 py-2 text-sm font-bold text-black disabled:opacity-40">{loading ? "…" : threadParts.length ? "Tout poster" : "Publier"}</button></header>
+    <form id="nexus-post-composer" onSubmit={submit} className="nexus-safe-scroll flex-1 overflow-y-auto px-4 py-5 sm:px-6"><div className="flex items-start gap-3"><Avatar user={currentUser} /><textarea ref={textRef} value={content} onChange={(event) => setContent(event.target.value)} rows={5} placeholder={poll ? "Posez une question…" : "Quoi de neuf ?"} className="min-h-40 min-w-0 flex-1 resize-none bg-transparent pt-2 text-[19px] leading-7 outline-none placeholder:text-slate-500 sm:min-h-32" /></div>{place && <button type="button" onClick={() => setPlace("")} className="ml-14 mt-2 flex items-center gap-2 text-sm font-semibold text-slate-300 hover:text-white"><MapPin className="h-4 w-4" />{place}<X className="h-3.5 w-3.5" /></button>}{paidPartnership && <button type="button" onClick={() => setPaidPartnership(false)} className="ml-14 mt-2 flex items-center gap-2 text-sm text-slate-400 hover:text-white"><Flag className="h-4 w-4" />Partenariat rémunéré<X className="h-3.5 w-3.5" /></button>}{aiGenerated && <button type="button" onClick={() => setAiGenerated(false)} className="ml-14 mt-2 flex items-center gap-2 text-sm text-slate-400 hover:text-white">Contenu généré par IA<X className="h-3.5 w-3.5" /></button>}<QuotePreview post={quotePost} onRemove={() => setQuotePost(null)} />
+      {outing && <div className="relative ml-14 pr-8"><OutingAttachment event={outing} newTab /><button type="button" aria-label="Retirer la sortie" onClick={() => setOuting(null)} className="absolute right-0 top-1 p-1 text-zinc-400"><X className="h-5 w-5" /></button></div>}
+      {threadParts.map((part, index) => <div key={part.id} className="relative mt-5 flex items-start gap-3"><div className="absolute left-[21px] -top-5 h-6 w-px bg-zinc-600" /><Avatar user={currentUser} /><textarea value={part.content} onChange={(event) => setThreadParts((parts) => parts.map((item, itemIndex) => itemIndex === index ? { ...item, content: event.target.value } : item))} rows={3} placeholder="Ajoutez un autre post" className="min-h-24 min-w-0 flex-1 resize-none bg-transparent pt-2 text-[19px] leading-7 outline-none placeholder:text-slate-500" /><button type="button" onClick={() => setThreadParts((parts) => parts.filter((_, itemIndex) => itemIndex !== index))} className="rounded-full p-2 text-slate-400 hover:bg-white/10"><X className="h-4 w-4" /></button></div>)}
+      {poll && <div className="ml-14 mt-4 rounded-2xl border border-white/15 p-3"><div className="space-y-2">{poll.options.map((option, index) => <div key={index} className="flex gap-2"><input value={option} onChange={(event) => setPoll((state) => ({ ...state, options: state.options.map((item, itemIndex) => itemIndex === index ? event.target.value : item) }))} placeholder={`Choix ${index + 1}`} className="min-w-0 flex-1 rounded-xl border border-white/15 bg-transparent px-3 py-2 outline-none focus:border-white" />{index > 1 && <button type="button" onClick={() => setPoll((state) => ({ ...state, options: state.options.filter((_, itemIndex) => itemIndex !== index) }))} className="rounded-full p-2 text-slate-300"><X /></button>}</div>)}</div><div className="mt-3 flex items-center justify-between border-t border-white/10 pt-3"><button type="button" onClick={() => setPoll((state) => ({ ...state, options: state.options.length < 6 ? [...state.options, ""] : state.options }))} className="text-sm font-semibold text-white">Ajouter un choix</button><select value={pollDuration} onChange={(event) => setPollDuration(event.target.value)} className="bg-black text-sm text-slate-300 outline-none"><option>1 jour</option><option>3 jours</option><option>7 jours</option></select><button type="button" onClick={() => setPoll(null)} className="rounded-full p-1 text-slate-300 hover:bg-white/10" aria-label="Retirer le sondage"><X /></button></div></div>}
+      {showLink && <div className="ml-14 mt-3"><input value={link} type="url" onChange={(event) => setLink(event.target.value)} placeholder="https://…" className="w-full border-b border-white/15 bg-transparent px-1 py-2 text-sm outline-none focus:border-white" /></div>}{media.length > 0 && <div className={`ml-14 mt-4 grid gap-2 ${media.length > 1 ? "grid-cols-2" : "grid-cols-1"}`}>{media.map((item, index) => <div key={`${item.file.name}-${index}`} className="relative overflow-hidden rounded-2xl bg-zinc-900"><button type="button" onClick={() => setMedia((all) => all.filter((_, itemIndex) => itemIndex !== index))} className="absolute right-2 top-2 z-10 rounded-full bg-black/70 p-1.5"><X className="h-4 w-4" /></button>{item.type === "video" ? <video src={item.preview} controls className="max-h-80 w-full object-cover" /> : <img src={item.preview} alt={`Photo ${index + 1}`} className="max-h-80 w-full object-cover" />}</div>)}</div>}</form>
+    <div className="border-t border-white/10 px-4 py-2 transition-transform duration-150 sm:px-6" style={toolbarStyle}>
+      <button type="button" onClick={() => setReplyOpen(true)} className="mb-1 flex items-center gap-2 rounded-full px-2 py-1.5 text-sm font-semibold text-white"><ReplyIcon className="h-4 w-4" />{replyPolicy === "everyone" ? "Tout le monde peut répondre" : reply[1]}</button>
+      <p className="mb-1 px-2 text-xs text-slate-400 sm:hidden">Faites glisser les outils pour en voir plus</p>
+      <div className="relative -mx-1">
+        <div className="flex touch-pan-x overflow-x-auto overscroll-x-contain px-1 pb-1 pr-24 [scrollbar-width:none] sm:overflow-visible" aria-label="Outils de publication">
+          <div className="flex min-w-max items-center gap-1">
+            <input ref={imageRef} type="file" accept="image/*" multiple hidden onChange={chooseMedia} />
+            <input ref={videoRef} type="file" accept="video/*" hidden onChange={chooseMedia} />
+            <input ref={gifRef} type="file" accept="image/gif" hidden onChange={chooseMedia} />
+            <Tool label="Joindre une sortie" onClick={() => { textRef.current?.blur(); setOutingOpen(true); }}><Ticket /></Tool><Tool label="Photo" onClick={() => imageRef.current?.click()}><Image /></Tool><Tool label="Vidéo" onClick={() => videoRef.current?.click()}><Video /></Tool><Tool label="GIF" onClick={() => gifRef.current?.click()} text="GIF" /><Tool label="Sondage" onClick={() => setPoll({ options: ["", ""] })}><BarChart3 /></Tool><Tool label="Lien" onClick={() => setShowLink((value) => !value)}><Link2 /></Tool><Tool label="Programmer" onClick={() => setScheduleOpen(true)}><CalendarClock /></Tool><Tool label="Direct" onClick={() => { onClose?.(); window.location.assign("/live"); }}><Radio /></Tool><Tool label="Citer" onClick={openQuotes}><Quote /></Tool><Tool label="Lieu" onClick={() => setLocationOpen(true)}><MapPin /></Tool><Tool label="Informations publicitaires" onClick={() => setDisclosureOpen(true)}><Flag /></Tool>
           </div>
-
-          {mode !== "story" && (
-            <div>
-              <Label htmlFor="content">{mode === "poll" ? t("compose.label_question") : t("compose.label_content")}</Label>
-              <Textarea
-                id="content"
-                data-testid="create-post-content"
-                value={content}
-                onChange={(e) => setContent(e.target.value)}
-                placeholder={mode === "poll" ? t("compose.placeholder_question") : t("compose.placeholder_content")}
-                className="bg-slate-800 border-slate-700 text-white min-h-32"
-                rows={mode === "poll" ? 2 : 5}
-              />
-            </div>
-          )}
-
-          {/* Options de sondage */}
-          {mode === "poll" && (
-            <div className="space-y-2">
-              <Label>{t("compose.options")}</Label>
-              {pollOptions.map((opt, i) => (
-                <div key={i} className="flex gap-2 items-center">
-                  <Input
-                    value={opt}
-                    data-testid={`poll-option-input-${i}`}
-                    onChange={(e) => updateOption(i, e.target.value)}
-                    placeholder={t("compose.option_n", { n: i + 1 })}
-                    maxLength={80}
-                    className="bg-slate-800 border-slate-700 text-white"
-                  />
-                  {pollOptions.length > 2 && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => removeOption(i)}
-                      className="text-slate-400 hover:text-red-400 flex-shrink-0"
-                      data-testid={`remove-poll-option-${i}`}
-                    >
-                      <X className="w-4 h-4" />
-                    </Button>
-                  )}
-                </div>
-              ))}
-              {pollOptions.length < 6 && (
-                <button
-                  type="button"
-                  onClick={addOption}
-                  data-testid="add-poll-option"
-                  className="text-sm font-medium text-cyan-400 hover:text-cyan-300"
-                >
-                  {t("compose.add_option")}
-                </button>
-              )}
-            </div>
-          )}
-
-          {mode === "story" && (
-            <p className="text-sm text-slate-400">
-              {t("compose.story_hint")}
-            </p>
-          )}
-
-          {/* Lien affilié (optionnel) */}
-          {mode !== "story" && (
-            <div>
-              <Label htmlFor="affiliate">{t("compose.affiliate_label")}</Label>
-              <Input
-                id="affiliate"
-                data-testid="affiliate-input"
-                type="url"
-                value={affiliateLink}
-                onChange={(e) => setAffiliateLink(e.target.value)}
-                placeholder="https://amzn.to/…"
-                className="bg-slate-800 border-slate-700 text-white"
-              />
-              <p className="text-xs text-slate-500 mt-1">
-                {t("compose.affiliate_hint")}
-              </p>
-            </div>
-          )}
-
-          {mediaPreview && (
-            <div className="relative">
-              {mediaType === 'image' ? (
-                <img
-                  src={mediaPreview}
-                  alt="Preview"
-                  className="w-full rounded-lg max-h-64 object-cover"
-                />
-              ) : mediaType === 'video' ? (
-                <video
-                  src={mediaPreview}
-                  controls
-                  className="w-full rounded-lg max-h-64"
-                />
-              ) : null}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon"
-                onClick={handleRemoveMedia}
-                className="absolute top-2 left-2 bg-slate-900/80 hover:bg-slate-800"
-                data-testid="remove-media-button"
-                title={t("compose.remove_media")}
-              >
-                <X className="w-4 h-4" />
-              </Button>
-            </div>
-          )}
-
-          {/* Inputs fichiers cachés (déclenchés par la barre d'outils ci-dessous) */}
-          <Input id="image-upload" data-testid="upload-image-input" type="file" accept="image/*" onChange={handleMediaChange} className="hidden" />
-          <Input id="video-upload" data-testid="upload-video-input" type="file" accept="video/*" onChange={handleMediaChange} className="hidden" />
-          <Input id="gif-upload" data-testid="upload-gif-input" type="file" accept="image/gif" onChange={handleMediaChange} className="hidden" />
-        </form>
-
-        {/* Barre d'outils média (bas de page, façon « Quoi de neuf ? ») */}
-        <div
-          className="flex items-center gap-1 px-2 py-2 border-t border-slate-800 flex-shrink-0 overflow-x-auto no-scrollbar"
-          style={{ paddingBottom: "max(env(safe-area-inset-bottom), 0.5rem)" }}
-        >
-          <Label htmlFor="image-upload" className="cursor-pointer flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-lg hover:bg-slate-800 text-cyan-400">
-            <Image className="w-5 h-5" />
-            <span className="text-[11px] font-medium">{t("compose.tool_photo")}</span>
-          </Label>
-          <Label htmlFor="video-upload" className="cursor-pointer flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-lg hover:bg-slate-800 text-cyan-400">
-            <Video className="w-5 h-5" />
-            <span className="text-[11px] font-medium">{t("compose.tool_video")}</span>
-          </Label>
-          <Label htmlFor="gif-upload" className="cursor-pointer flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-lg hover:bg-slate-800 text-cyan-400">
-            <span className="material-symbols-outlined text-[22px] leading-none">gif_box</span>
-            <span className="text-[11px] font-medium">{t("compose.tool_gif")}</span>
-          </Label>
-          <button type="button" onClick={() => setMode("poll")}
-                  className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-lg hover:bg-slate-800 ${mode === "poll" ? "text-cyan-300" : "text-cyan-400"}`}>
-            <span className="material-symbols-outlined text-[22px] leading-none">bar_chart</span>
-            <span className="text-[11px] font-medium">{t("compose.tool_poll")}</span>
-          </button>
-          <button type="button" onClick={() => { onClose?.(); navigate("/live"); }}
-                  className="flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-lg hover:bg-slate-800 text-rose-400">
-            <span className="material-symbols-outlined text-[22px] leading-none">sensors</span>
-            <span className="text-[11px] font-medium">{t("compose.tool_live")}</span>
-          </button>
-          <button type="button" onClick={() => setMode("story")}
-                  className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-lg hover:bg-slate-800 ${mode === "story" ? "text-cyan-300" : "text-cyan-400"}`}>
-            <span className="material-symbols-outlined text-[22px] leading-none">auto_stories</span>
-            <span className="text-[11px] font-medium">{t("compose.tool_story")}</span>
-          </button>
         </div>
+        <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-24 w-5 bg-gradient-to-l from-black to-transparent sm:hidden" />
+        <span className="absolute inset-y-0 right-0 z-20 flex w-24 items-center justify-end border-l border-white/10 bg-black pl-3"><Counter remaining={remaining} canAddThread={canAddThread} onAddThread={addThreadPart} /></span>
       </div>
     </div>
-  );
+    {outingOpen && <OutingPicker onClose={() => setOutingOpen(false)} onSelect={(event) => { setOuting(event); setOutingOpen(false); }} />}
+    {replyOpen && <Sheet title="Qui peut répondre ?" onClose={() => setReplyOpen(false)}>{REPLIES.map(([id, title, hint, Icon]) => <button key={id} type="button" onClick={() => setReplyPolicy(id)} className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left hover:bg-white/5"><Icon className="h-5 w-5" /><span className="flex-1"><b className="block text-sm">{title}</b><small className="text-slate-400">{hint}</small></span><span className={`flex h-5 w-5 items-center justify-center rounded-full border-2 ${replyPolicy === id ? "border-white bg-white text-black" : "border-slate-500"}`}>{replyPolicy === id && <Check className="h-3.5 w-3.5" />}</span></button>)}<button type="button" onClick={() => setReplyOpen(false)} className="mt-5 w-full rounded-full bg-white py-3 font-bold text-black">Appliquer</button></Sheet>}
+    {scheduleOpen && <Sheet title="Programmer la publication" onClose={() => setScheduleOpen(false)}><p className="-mt-2 mb-5 text-xs text-slate-400">La publication sera envoyée à la date choisie.</p><label className="block max-w-full pr-px text-sm font-semibold">Date et heure<input type="datetime-local" value={scheduleAt} min={localDateTime(Date.now() + 60000)} onChange={(event) => setScheduleAt(event.target.value)} className="mt-2 block h-12 min-w-0 max-w-full rounded-xl border border-white/15 bg-[#090909] px-3 text-base text-white outline-none [color-scheme:dark] focus:border-white" style={{ width: "calc(100% - 2px)", maxWidth: "calc(100% - 2px)", boxSizing: "border-box" }} /></label><button type="button" disabled={!scheduleAt} onClick={() => setScheduleOpen(false)} className="mt-5 w-full rounded-full bg-white py-3 font-bold text-black disabled:opacity-40">Confirmer la date</button></Sheet>}
+    {locationOpen && <Sheet title="Identifier un lieu" onClose={() => setLocationOpen(false)}><div className="relative"><Search className="absolute left-3 top-3 h-5 w-5 text-slate-500" /><input autoFocus value={placeQuery} onChange={(event) => setPlaceQuery(event.target.value)} placeholder="Chercher des lieux" className="w-full rounded-full bg-zinc-900 py-3 pl-10 pr-4 outline-none focus:ring-1 focus:ring-white" /></div><div className="mt-4 max-h-[50vh] overflow-y-auto">{suggestedPlaces.map((item) => <button key={item} type="button" onClick={() => { setPlace(item); setLocationOpen(false); setPlaceQuery(""); }} className="flex w-full items-center justify-between px-1 py-4 text-left font-semibold hover:text-slate-300"><span>{item}</span>{place === item && <Check className="h-5 w-5" />}</button>)}</div>{place && <button type="button" onClick={() => { setPlace(""); setLocationOpen(false); }} className="mt-4 text-sm text-slate-400">Retirer le lieu</button>}</Sheet>}
+    {disclosureOpen && <Sheet title="Infos sur le contenu publicitaire" onClose={() => setDisclosureOpen(false)}><div className="border-t border-white/10 pt-5"><div className="flex items-start gap-4"><div className="flex-1"><b>Partenariat rémunéré</b><p className="mt-1 text-sm text-slate-400">Indiquez aux utilisateurs que ce post promeut une marque ou une entreprise.</p></div><Toggle checked={paidPartnership} onChange={setPaidPartnership} label="Partenariat rémunéré" /></div><div className="mt-8 flex items-start gap-4"><div className="flex-1"><b>Fabriqué avec l'IA</b><p className="mt-1 text-sm text-slate-400">Faites savoir aux autres que ce post contient du contenu généré synthétiquement.</p></div><Toggle checked={aiGenerated} onChange={setAiGenerated} label="Fabriqué avec l'IA" /></div></div><button type="button" onClick={() => setDisclosureOpen(false)} className="mt-8 w-full rounded-full bg-white py-3 font-bold text-black">Terminé</button></Sheet>}
+    {quoteOpen && <Sheet title="Choisissez un message à citer" onClose={() => setQuoteOpen(false)}>{quoteLoading ? <p className="py-8 text-center text-slate-400">Chargement…</p> : <div className="max-h-[60vh] overflow-y-auto">{quotePosts.length ? quotePosts.map((post) => <button key={post.id} type="button" onClick={() => { setQuotePost(post); setQuoteOpen(false); }} className="w-full border-b border-white/10 py-3 text-left hover:bg-white/5"><b className="text-sm">{post.author_username}</b><p className="mt-1 line-clamp-3 text-sm text-slate-300">{post.content || "Publication avec média"}</p></button>) : <p className="py-8 text-center text-slate-400">Aucune publication disponible à citer.</p>}</div>}</Sheet>}
+  </section></div>;
 }

@@ -1,6 +1,13 @@
+import AudioPage from "./pages/AudioPage";
+import HashtagPage from "./pages/HashtagPage";
+import LegalPage, { LegalFooter, legalLinks } from "./pages/LegalPage";
+import LandingPage from "./pages/LandingPage";
+import { captureReferral } from "@/lib/referral";
+import { InstallGuide, loginDestination } from "@/components/PublicPreview";
+import EmbedPostPage from "./pages/EmbedPostPage";
 import { useEffect, useState } from "react";
 import "@/App.css";
-import { BrowserRouter, Routes, Route, Navigate, useParams } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import axios from "axios";
 import { Toaster } from "./components/ui/sonner";
 import { toast } from "sonner";
@@ -19,6 +26,10 @@ import ProfilePage from "./pages/ProfilePage";
 import MessagesPage from "./pages/MessagesPage";
 import NotificationsPage from "./pages/NotificationsPage";
 import SearchPage from "./pages/SearchPage";
+import OutingsPage from "./pages/OutingsPage";
+import OutingDetailPage from "./pages/OutingDetailPage";
+import CreateOutingPage from "./pages/CreateOutingPage";
+import VenueDetailPage from "./pages/VenueDetailPage";
 import PostDetailPage from "./pages/PostDetailPage";
 import PremiumPage from "./pages/PremiumPage";
 import SavedPage from "./pages/SavedPage";
@@ -36,48 +47,27 @@ import ArticlePage from './pages/content/ArticlePage';
 import FaqPage from './pages/content/FaqPage';
 
 // URL du backend. Configurable par variable d'environnement au build
-// (REACT_APP_BACKEND_URL) pour pouvoir changer d'hébergeur sans toucher au code
-// — ex. pointer vers Google Cloud Run. À défaut, on garde l'URL Render actuelle.
-// L'URL WebSocket (temps réel + lives) est dérivée de API → suit automatiquement.
-// URL du backend FORCÉE sur Cloud Run (on ignore volontairement toute variable
-// de build qui pourrait pointer ailleurs, pour garantir la cible).
-const BACKEND_URL = "https://nexus-ai-api-qvmulegbyq-ew.a.run.app";
+// L'URL est fournie au build afin de pouvoir changer d'hébergement sans
+// modifier le code. Le Worker est aussi le repli sûr pour les builds locaux.
+// L'URL WebSocket (temps réel + lives) est dérivée de API.
+const BACKEND_URL = (process.env.REACT_APP_BACKEND_URL || "https://nexus-social-api-ts.merickoken54.workers.dev").replace(/\/+$/, "");
 export const API = `${BACKEND_URL}/api`;
 
 // Base publique du backend (sans /api) — sert à construire les liens miroir
 // /clip/:id et /post/:id (pages publiques Open Graph servies côté serveur).
 export const PUBLIC_BASE = API.replace(/\/api\/?$/, "");
 
-// Parrainage : on capture ?ref=<username> DÈS le chargement, avant les
-// redirections react-router qui effacent la query. Consommé par AuthPage.
-try {
-  const _ref = new URLSearchParams(window.location.search).get("ref");
-  if (_ref) window.localStorage.setItem("nexus_ref", _ref.slice(0, 40));
-} catch {
-  /* stockage/URL indisponible — sans gravité */
+captureReferral();
+
+function ReferralCapture() {
+  const { search } = useLocation();
+  useEffect(() => { captureReferral(search); }, [search]);
+  return null;
 }
 
-// Lien public partagé (post/clip) ouvert par un visiteur NON connecté : on ne
-// le renvoie JAMAIS vers /auth. On charge la page miroir PUBLIQUE servie par le
-// backend (Open Graph + lecture seule + CTA « Ouvrir dans Nexus »).
-function MirrorRedirect({ kind, param }) {
-  const params = useParams();
-  const id = params[param];
-  useEffect(() => {
-    if (!id) return;
-    // Le CTA de la page miroir renvoie ici avec ?connect=1 → l'anonyme est alors
-    // dirigé vers l'inscription/connexion (l'objectif : rejoindre la communauté).
-    // Sinon (lien ouvert directement en anonyme) → on charge la page miroir
-    // publique servie par le backend (lecture seule + Open Graph), jamais /auth.
-    const connect = new URLSearchParams(window.location.search).get("connect") === "1";
-    if (connect) window.location.replace(`${window.location.origin}/auth`);
-    else window.location.replace(`${PUBLIC_BASE}/${kind}/${id}`);
-  }, [kind, id]);
-  return (
-    <div className="flex items-center justify-center min-h-screen bg-slate-950">
-      <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-cyan-500" />
-    </div>
-  );
+function GlobalLegalFooter() {
+  const { pathname } = useLocation();
+  return /^\/auth\/?$/i.test(pathname) ? null : <LegalFooter />;
 }
 
 // INTERCEPTOR AXIOS – ENVOIE LE TOKEN À CHAQUE REQUÊTE (LA CLÉ DE LA VICTOIRE)
@@ -98,7 +88,7 @@ axios.interceptors.request.use(
 // Pages PUBLIQUES : accessibles sans connexion. Un 401 déclenché par un appel
 // en arrière-plan (suivi, badges…) ne doit JAMAIS éjecter le visiteur de ces
 // pages vers /auth — sinon /premium, /cgu… deviennent inaccessibles déconnecté.
-const PUBLIC_PATHS = ["/auth", "/premium", "/devenir-premium", "/a-propos", "/comment-ca-marche", "/guides", "/faq"];
+const PUBLIC_PATHS = ["/mentions-legales", "/confidentialite", "/cgu", "/cookies","/register", "/login", "/post/", "/audio/", "/clips/", "/nexus-clips/", "/profile/", "/profil/", "/embed/post/","/auth", "/premium", "/devenir-premium", "/a-propos", "/comment-ca-marche", "/guides", "/faq"];
 axios.interceptors.response.use(
   (response) => response,
   (error) => {
@@ -204,6 +194,8 @@ function App() {
   return (
     <GeoProvider>
     <div className="App">
+      <div aria-hidden="true" className="nexus-status-scrim" />
+      <InstallGuide />
       <Toaster position="top-center" richColors />
       <CookieConsent />
       <ComplianceGate />
@@ -214,25 +206,34 @@ function App() {
         <EmailVerifyGate user={user} setUser={setUser} />
       )}
       <BrowserRouter>
+        <ReferralCapture />
         <Routes>
+          {legalLinks.map(([path]) => <Route key={path} path={path} element={<LegalPage path={path} />} />)}
+          <Route path="/sorties" element={user ? <OutingsPage /> : <Navigate to="/auth" />} />
+          <Route path="/sorties/creer" element={user ? <CreateOutingPage /> : <Navigate to="/auth" />} />
+          <Route path="/sorties/:id" element={user ? <OutingDetailPage /> : <Navigate to="/auth" />} />
+          <Route path="/lieux/:id" element={user ? <VenueDetailPage /> : <Navigate to="/auth" />} />
           <Route
             path="/auth"
-            element={!user ? <AuthPage setUser={setUser} /> : <Navigate to="/feed" />}
+            element={!user ? <AuthPage setUser={setUser} /> : <Navigate to={loginDestination(window.location.search)} replace />}
           />
+          <Route path="/register" element={!user ? <AuthPage key="register" setUser={setUser} /> : <Navigate to="/feed" replace />} />
+          <Route path="/login" element={!user ? <AuthPage setUser={setUser} /> : <Navigate to={loginDestination(window.location.search)} replace />} />
+          <Route path="/embed/post/:postId" element={<EmbedPostPage />} />
           {/* Accueil : l'URL canonique est /feed. "/" redirige vers /feed. */}
-          <Route path="/" element={<Navigate to="/feed" replace />} />
+          <Route path="/" element={user ? <Navigate to="/feed" replace /> : <LandingPage />} />
           <Route
             path="/feed"
-            element={user ? <HomePage user={user} setUser={setUser} /> : <Navigate to="/auth" />}
+            element={user ? <HomePage user={user} setUser={setUser} /> : <Navigate to={window.location.search.includes("install=1") ? "/login?install=1" : "/auth"} />}
           />
           {/* Profil : /profil/:userId est l'URL partageable ; /profile/:userId reste un alias. */}
           <Route
-            path="/profil/:userId"
-            element={user ? <ProfilePage user={user} setUser={setUser} /> : <Navigate to="/auth" />}
+            path="/profil/:userId?"
+            element={<ProfilePage user={user} setUser={setUser} />}
           />
           <Route
-            path="/profile/:userId"
-            element={user ? <ProfilePage user={user} setUser={setUser} /> : <Navigate to="/auth" />}
+            path="/profile/:userId?"
+            element={<ProfilePage user={user} setUser={setUser} />}
           />
           <Route
             path="/messages"
@@ -256,9 +257,10 @@ function App() {
           />
           {/* Lien PUBLIC (partage) : connecté → détail dans l'app ; visiteur
               anonyme → page miroir publique (jamais /auth). */}
+          <Route path="/hashtag/:tag" element={user ? <HashtagPage key={window.location.pathname} user={user} /> : <Navigate to="/auth" />} />
           <Route
             path="/post/:postId"
-            element={user ? <PostDetailPage user={user} /> : <MirrorRedirect kind="post" param="postId" />}
+            element={<PostDetailPage key={window.location.pathname} user={user} setUser={setUser} />}
           />
           {/* Pages de CONTENU — PUBLIQUES (accessibles sans connexion, pensées
               pour l'information des visiteurs et le référencement). */}
@@ -309,16 +311,18 @@ function App() {
             path="/nexus-clips"
             element={user ? <ClipsPage user={user} setUser={setUser} /> : <Navigate to="/auth" />}
           />
-          {/* Lien PUBLIC (partage clip) : connecté → lecteur dans l'app ;
-              visiteur anonyme → page miroir publique (jamais /auth). */}
+          {/* Les liens de clips partagés ouvrent le lecteur public. */}
+
           <Route
             path="/nexus-clips/:clipId"
-            element={user ? <ClipsPage user={user} setUser={setUser} /> : <MirrorRedirect kind="clip" param="clipId" />}
+            element={<ClipsPage user={user} setUser={setUser} />}
           />
           <Route
             path="/clips"
             element={user ? <ClipsPage user={user} setUser={setUser} /> : <Navigate to="/auth" />}
           />
+          <Route path="/audio/:id" element={<AudioPage key={window.location.pathname} user={user} />} />
+          <Route path="/clips/:clipId" element={<ClipsPage user={user} setUser={setUser} />} />
           <Route
             path="/settings"
             element={user ? <SettingsPage user={user} setUser={setUser} /> : <Navigate to="/auth" />}
@@ -337,6 +341,7 @@ function App() {
         {/* Garde-fous éthique/bien-être (couvre-feu mineurs + limite de temps),
             superposés aux flux uniquement. */}
         {user && <YouthGuard user={user} setUser={setUser} />}
+      <GlobalLegalFooter />
       </BrowserRouter>
     </div>
     </GeoProvider>

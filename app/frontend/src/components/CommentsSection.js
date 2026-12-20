@@ -1,3 +1,4 @@
+import HashtagText from "@/components/HashtagText";
 import { useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 import { API } from "@/App";
@@ -63,28 +64,7 @@ function compactTime(iso, lang) {
 }
 
 function Avatar({ user, size = 36, onClick }) {
-  const style = { width: size, height: size };
-  return user?.profile_pic ? (
-    <img
-      src={user.profile_pic}
-      alt={user.username}
-      onClick={onClick}
-      style={style}
-      className={`rounded-full object-cover flex-shrink-0 ${onClick ? "cursor-pointer" : ""}`}
-    />
-  ) : (
-    <div
-      onClick={onClick}
-      style={{
-        ...style,
-        background: "linear-gradient(135deg,#22d3ee,#3b82f6)",
-        color: C.onPrimary,
-      }}
-      className={`rounded-full flex items-center justify-center font-bold text-xs flex-shrink-0 ${onClick ? "cursor-pointer" : ""}`}
-    >
-      {user?.username?.[0]?.toUpperCase() ?? "?"}
-    </div>
-  );
+  return <UserAvatar src={user?.profile_pic} name={user?.username} onClick={onClick} className={`text-xs ${onClick ? "cursor-pointer" : ""}`} style={{ width: size, height: size }} />;
 }
 
 function AuthorAvatar({ username, profilePic, size = 36, onClick }) {
@@ -575,7 +555,7 @@ export default function CommentsSection({
                       className="text-sm leading-relaxed whitespace-pre-wrap break-words mt-0.5"
                       style={{ color: C.onVariant }}
                     >
-                      {comment.content}
+                      <HashtagText text={comment.content} />
                     </p>
 
                     {/* Barre d'actions étalée sur la largeur, façon X :
@@ -766,7 +746,7 @@ export default function CommentsSection({
                                 className="text-[13px] leading-relaxed whitespace-pre-wrap break-words mt-0.5"
                                 style={{ color: C.onVariant }}
                               >
-                                {reply.content}
+                                <HashtagText text={reply.content} />
                               </p>
                             </div>
                           </div>
@@ -783,3 +763,4 @@ export default function CommentsSection({
     </div>
   );
 }
+import UserAvatar from "./UserAvatar";

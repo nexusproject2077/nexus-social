@@ -1,3 +1,4 @@
+import FollowRequests from "@/components/FollowRequests";
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
@@ -226,6 +227,7 @@ export default function NotificationsPage({ user }) {
       case "trending":        return t("notif.trending");
       case "reaction":        return t("notif.reaction", { emoji: n.comment_content || "" });
       case "follow_request":  return t("notif.follow_request");
+      case "referral_reward": return n.comment_content;
       case "follow_accepted": return t("notif.follow_accepted");
       case "live":            return t("notif.live");
       case "moderation":      return n.comment_content || t("notif.moderation");
@@ -248,6 +250,7 @@ export default function NotificationsPage({ user }) {
 
   return (
     <Layout user={user} hideMobileHeader>
+      <div className="mx-auto max-w-2xl px-4 pt-3"><FollowRequests enabled={Boolean(user?.is_private)} /></div>
       <div className="max-w-2xl mx-auto min-h-screen" style={{ background: "#0b1326" }}>
         {/* Barre d'onglets (pas de gros header) — sticky, façon X. */}
         <div className="sticky top-0 z-20 backdrop-blur-xl border-b" style={{ background: "rgba(11,19,38,0.85)", borderColor: "rgba(255,255,255,0.06)" }}>

@@ -151,9 +151,9 @@ export default function PremiumPage() {
 
         {/* Liens légaux officiels (pages existantes servies par le backend). */}
         <div className="flex items-center justify-center gap-4 mt-6 text-xs flex-wrap" style={{ color: "#8ea0c4" }}>
-          <a href={`${API}/legal/terms-of-service`} target="_blank" rel="noopener noreferrer" className="hover:underline">{i18n.t("premiumpage.terms")}</a>
+          <a href="/cgu" target="_blank" rel="noopener noreferrer" className="hover:underline">{i18n.t("premiumpage.terms")}</a>
           <span>·</span>
-          <a href={`${API}/legal/privacy-policy`} target="_blank" rel="noopener noreferrer" className="hover:underline">{i18n.t("premiumpage.privacy")}</a>
+          <a href="/confidentialite" target="_blank" rel="noopener noreferrer" className="hover:underline">{i18n.t("premiumpage.privacy")}</a>
           <span>·</span>
           <button onClick={() => navigate("/settings")} className="hover:underline">{i18n.t("premiumpage.manage_sub")}</button>
         </div>

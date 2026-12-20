@@ -43,15 +43,7 @@ const C = {
 const glass = sharedGlass;
 
 function UserAvatar({ username, pic, size = 10 }) {
-  const s = `${size * 4}px`;
-  return pic ? (
-    <img src={pic} alt={username} className="rounded-full object-cover flex-shrink-0" style={{ width: s, height: s }} />
-  ) : (
-    <div className="rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0"
-      style={{ width: s, height: s, background: "linear-gradient(135deg,#22d3ee,#3b82f6)", color: C.onPrimary }}>
-      {username?.[0]?.toUpperCase() ?? "?"}
-    </div>
-  );
+  return <SharedUserAvatar src={pic} name={username} className="text-sm" style={{ width: size * 4, height: size * 4 }} />;
 }
 
 const QUICK_EMOJIS = ["❤️", "👍", "😂", "😮", "😢", "🙏"];
@@ -1751,7 +1743,7 @@ export default function MessagesPage({ user }) {
       {hasSelection && currentName ? (
         <>
           {/* Chat header */}
-          <div className="min-h-[3.5rem] hdr-safe px-5 flex items-center justify-between flex-shrink-0" style={{ borderBottom: "1px solid rgba(255,255,255,0.05)", background: "rgba(11,19,38,0.6)" }}>
+          <div className="min-h-[calc(3.5rem+var(--nexus-safe-top))] hdr-safe px-5 flex items-center justify-between flex-shrink-0 bg-black/90 backdrop-blur-md" style={{ borderBottom: "1px solid rgba(255,255,255,0.05)" }}>
             <div className="flex items-center gap-3">
               <button onClick={() => navigate("/messages")} className="sm:hidden mr-1" style={{ color: C.outline }}>
                 <span className="material-symbols-outlined">arrow_back</span>
@@ -2919,3 +2911,4 @@ export default function MessagesPage({ user }) {
     </Layout>
   );
 }
+import SharedUserAvatar from "../components/UserAvatar";

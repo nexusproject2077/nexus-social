@@ -17,6 +17,7 @@ import {
   Eye,
 } from "lucide-react";
 import { useTranslation, Trans } from "react-i18next";
+import { COOKIE_CONSENT_EVENT, getCookieConsent, setCookieConsent } from "@/lib/cookieConsent";
 
 export default function PrivacyCenter({ user, setUser }) {
   const { t } = useTranslation();
@@ -38,9 +39,16 @@ export default function PrivacyCenter({ user, setUser }) {
   const [showDeleteModal, setShowDeleteModal] = useState(false);
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState("");
+  const [analyticsCookies, setAnalyticsCookies] = useState(() => getCookieConsent()?.purposes.analytics === true);
 
   useEffect(() => {
     loadPrivacySettings();
+  }, []);
+
+  useEffect(() => {
+    const refresh = () => setAnalyticsCookies(getCookieConsent()?.purposes.analytics === true);
+    window.addEventListener(COOKIE_CONSENT_EVENT, refresh);
+    return () => window.removeEventListener(COOKIE_CONSENT_EVENT, refresh);
   }, []);
 
   const loadPrivacySettings = async () => {
@@ -65,7 +73,7 @@ export default function PrivacyCenter({ user, setUser }) {
   const exportData = async () => {
     setLoading(true);
     try {
-      const response = await axios.get(`${API}/gdpr/data/export/${user.id}`);
+      const response = await axios.get(`${API}/users/me/data-export`);
       
       const dataStr = JSON.stringify(response.data, null, 2);
       const dataBlob = new Blob([dataStr], { type: "application/json" });
@@ -76,6 +84,7 @@ export default function PrivacyCenter({ user, setUser }) {
       document.body.appendChild(link);
       link.click();
       link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       
       alert(t("privacycenter.export_done"));
       setShowExportModal(false);
@@ -94,9 +103,8 @@ export default function PrivacyCenter({ user, setUser }) {
 
     setLoading(true);
     try {
-      await axios.post(`${API}/gdpr/data/deletion-request?user_id=${user.id}`, {
-        reason: deleteReason
-      });
+      await axios.post(API + "/users/me/deletion-request", {confirm:true});
+      localStorage.removeItem("token"); localStorage.removeItem("nexus_user"); window.location.replace("/");
       
       alert(t("privacycenter.delete_requested"));
       setShowDeleteModal(false);
@@ -234,9 +242,10 @@ export default function PrivacyCenter({ user, setUser }) {
                     <label className="relative inline-flex items-center cursor-pointer">
                       <input
                         type="checkbox"
-                        checked={localStorage.getItem("cookie_consent") === "accepted"}
-                        onChange={(e) => {
-                          localStorage.setItem("cookie_consent", e.target.checked ? "accepted" : "rejected");
+                        checked={analyticsCookies}
+                        onChange={async (e) => {
+                          try { await setCookieConsent("customized", {analytics:e.target.checked, ads:getCookieConsent()?.purposes.ads === true}); } catch { alert("Choix appliqué localement. La preuve reste à transmettre."); }
+                          setAnalyticsCookies(e.target.checked);
                           alert(e.target.checked ? t("privacycenter.cookies_on") : t("privacycenter.cookies_off"));
                         }}
                         className="sr-only peer"
@@ -250,7 +259,7 @@ export default function PrivacyCenter({ user, setUser }) {
                   <Shield className="h-4 w-4 text-blue-400 flex-shrink-0 mt-0.5" />
                   <p>
                     <Trans i18nKey="privacycenter.cookie_note" components={{ b: <strong /> }} />{" "}
-                    <a href="/api/legal/cookie-policy" target="_blank" className="text-cyan-400 hover:underline ml-1">
+                    <a href="/cookies" target="_blank" className="text-cyan-400 hover:underline ml-1">
                       {t("privacycenter.learn_more")}
                     </a>
                   </p>
@@ -338,7 +347,7 @@ export default function PrivacyCenter({ user, setUser }) {
 
             <div className="grid grid-cols-2 gap-2">
               <a
-                href="/api/legal/privacy-policy"
+                href="/confidentialite"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="bg-slate-800 hover:bg-slate-700 text-white py-3 rounded-lg text-xs sm:text-sm font-medium text-center transition-all"
@@ -346,7 +355,7 @@ export default function PrivacyCenter({ user, setUser }) {
                 {t("privacycenter.link_privacy")}
               </a>
               <a
-                href="/api/legal/cookie-policy"
+                href="/cookies"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="bg-slate-800 hover:bg-slate-700 text-white py-3 rounded-lg text-xs sm:text-sm font-medium text-center transition-all"

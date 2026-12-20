@@ -1,3 +1,4 @@
+import { getCookieConsent, useCookieConsent } from "@/lib/cookieConsent";
 import { useEffect, useRef, useState } from "react";
 import axios from "axios";
 import { API } from "@/App";
@@ -12,6 +13,7 @@ import { isPrivacyStrict, onPrivacyStrictChange } from "@/lib/privacyStrict";
  * suivi s'arrête/reprend immédiatement au basculement de l'interrupteur.
  */
 export function useTimeTracking(user) {
+  const analytics = useCookieConsent()?.purposes.analytics === true;
   const startTimeRef = useRef(null);
   const lastActivityRef = useRef(Date.now());
   const sessionIdRef = useRef(null);
@@ -22,12 +24,15 @@ export function useTimeTracking(user) {
   useEffect(() => onPrivacyStrictChange(setStrict), []);
 
   useEffect(() => {
-    if (!user || strict) return;
+    if (!user || strict || !analytics) return;
 
     // Démarrer une nouvelle session
+    const controller = new AbortController();
     const startSession = async () => {
+      if (controller.signal.aborted || !getCookieConsent()?.purposes.analytics) return;
       try {
-        const response = await axios.post(`${API}/users/me/sessions/start`);
+        const response = await axios.post(`${API}/users/me/sessions/start`, null, {signal:controller.signal});
+        if (controller.signal.aborted) return;
         sessionIdRef.current = response.data.session_id;
         startTimeRef.current = Date.now();
         console.log("📊 Session démarrée:", sessionIdRef.current);
@@ -38,7 +43,7 @@ export function useTimeTracking(user) {
 
     // Mettre à jour l'activité
     const updateActivity = async () => {
-      if (!sessionIdRef.current) return;
+      if (!getCookieConsent()?.purposes.analytics || !sessionIdRef.current) return;
 
       const now = Date.now();
       const timeSinceLastActivity = now - lastActivityRef.current;
@@ -96,6 +101,7 @@ export function useTimeTracking(user) {
 
     // Cleanup
     return () => {
+      controller.abort();
       events.forEach((event) => {
         window.removeEventListener(event, handleActivity);
       });
@@ -104,16 +110,17 @@ export function useTimeTracking(user) {
         clearInterval(intervalIdRef.current);
       }
 
-      endSession();
+      if (getCookieConsent()?.purposes.analytics) endSession();
+      else {sessionIdRef.current=null;startTimeRef.current=null;}
     };
-  }, [user, strict]);
+  }, [user, strict, analytics]);
 
   // Gérer la fermeture de l'onglet/navigateur
   useEffect(() => {
-    if (!user || strict) return;
+    if (!user || strict || !analytics) return;
 
     const handleBeforeUnload = async () => {
-      if (sessionIdRef.current && startTimeRef.current) {
+      if (getCookieConsent()?.purposes.analytics && sessionIdRef.current && startTimeRef.current) {
         const duration = Math.floor((Date.now() - startTimeRef.current) / 1000 / 60);
         
         // Utiliser sendBeacon pour envoyer les données même si la page se ferme
@@ -129,5 +136,5 @@ export function useTimeTracking(user) {
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
-  }, [user, strict]);
+  }, [user, strict, analytics]);
 }

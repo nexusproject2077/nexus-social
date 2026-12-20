@@ -4,6 +4,7 @@
 // Données déjà disponibles côté serveur (inscriptions + activité de session).
 
 import { useState, useEffect } from "react";
+import ModerationQueue from "@/components/ModerationQueue";
 import axios from "axios";
 import { API } from "@/App";
 import Layout from "@/components/Layout";
@@ -19,11 +20,17 @@ export default function AdminMetrics({ user, setUser }) {
   const [loading, setLoading] = useState(true);
   const [denied, setDenied] = useState(false);
   const [data, setData] = useState(null);
+  const [tab, setTab] = useState("metrics");
+  const [cookieConsent, setCookieConsent] = useState(null);
 
   const load = async () => {
+      axios.get(`${API}/admin/cookie-consent`).then((consent) => setCookieConsent(consent.data)).catch(() => setCookieConsent(null));
     try {
       const r = await axios.get(`${API}/admin/metrics`);
       setData(r.data);
+      // Statistiques agrégées uniquement : aucun identifiant visiteur n'est
+      // exposé à l'administration depuis ce tableau.
+
       setDenied(false);
     } catch (e) {
       if (e?.response?.status === 403) setDenied(true);
@@ -94,6 +101,10 @@ export default function AdminMetrics({ user, setUser }) {
           </span>
         </div>
 
+        <nav className="mb-4 flex gap-2" aria-label="Administration">
+          {[["metrics","Statistiques"],["reports","Signalements"]].map(([id,label]) => <button key={id} aria-pressed={tab === id} onClick={() => setTab(id)} className={`rounded-full border border-zinc-700 px-4 py-2 text-sm ${tab === id ? "bg-white text-black" : "bg-black text-white"}`}>{label}</button>)}
+        </nav>
+        {tab === "reports" ? <ModerationQueue /> : <>
         {/* KPIs */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4 mb-3 sm:mb-4">
           {kpis.map((k) => (
@@ -106,6 +117,15 @@ export default function AdminMetrics({ user, setUser }) {
             </Card>
           ))}
         </div>
+
+        {!cookieConsent && <p className="mb-3 text-sm text-zinc-400">Statistiques de consentement indisponibles.</p>}
+        {!!cookieConsent?.proofs?.length && <details className="mb-4 text-sm text-zinc-300"><summary>Dernières preuves de consentement</summary>{cookieConsent.proofs.map((proof,index)=><p key={index}>{new Date(proof.created_at).toLocaleString("fr-FR")} · {proof.choice} · {proof.policy_version} · {proof.jurisdiction}{proof.purposes && ` · Audience ${proof.purposes.analytics ? "oui" : "non"} · Publicité ${proof.purposes.ads ? "oui" : "non"}`}</p>)}</details>}
+        {cookieConsent && <Card className="bg-slate-900 border-slate-800 mb-3 sm:mb-4">
+          <CardHeader className="pb-2"><CardTitle className="text-base sm:text-lg">Consentements aux traceurs</CardTitle><CardDescription className="text-xs">Choix enregistrés sur les 30 derniers jours — données agrégées.</CardDescription></CardHeader>
+          <CardContent className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {[['Acceptés', cookieConsent.accepted, 'text-emerald-400'], ['Personnalisés', cookieConsent.customized, 'text-blue-400'], ['Refusés', cookieConsent.rejected, 'text-rose-400'], ['UE acceptés', cookieConsent.eea_accepted, 'text-cyan-400'], ['UE refusés', cookieConsent.eea_rejected, 'text-amber-400']].map(([label, value, color]) => <div key={label} className="rounded-xl bg-slate-800/50 p-3"><p className="text-[11px] text-slate-400">{label}</p><p className={`text-2xl font-black ${color}`}>{Number(value || 0).toLocaleString()}</p></div>)}
+          </CardContent>
+        </Card>}
 
         {/* Rétention */}
         <Card className="bg-slate-900 border-slate-800 mb-3 sm:mb-4">
@@ -176,6 +196,7 @@ export default function AdminMetrics({ user, setUser }) {
         <p className="text-[10px] text-slate-600 mt-3 text-center">
           {t("adminmetrics.footer")}
         </p>
+        </>}
       </div>
     </Layout>
   );

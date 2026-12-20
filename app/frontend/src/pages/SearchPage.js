@@ -1,3 +1,4 @@
+import { hashtagPath } from "@/components/HashtagText";
 import { useTranslation } from "react-i18next";
 import i18n from "@/i18n";
 import { useState, useEffect, useRef, useCallback } from "react";
@@ -6,8 +7,10 @@ import { API } from "@/App";
 import Layout from "@/components/Layout";
 import PostCard from "@/components/PostCard";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
+import { searchTeamsFromEspn } from "@/lib/espnClient";
+import FootballTeamCenter from "@/components/FootballTeamCenter";
 
 // ── Panneau « Listes » : créer / consulter / gérer des listes d'utilisateurs ──
 function ListsPanel({ user }) {
@@ -158,7 +161,7 @@ function ListsPanel({ user }) {
                 return (
                   <div key={u.id} className="flex items-center gap-3 px-4 py-2.5">
                     <Ava pic={u.profile_pic} name={u.username} size="w-9 h-9" />
-                    <p className="flex-1 text-sm font-semibold truncate" style={{ color: "#dae2fd" }}>@{u.username}</p>
+                    <p className="flex-1 text-sm font-semibold truncate" style={{ color: "#dae2fd" }}>@{u.username}{u.is_private && <span className="ml-1" aria-label="Compte privé">🔒</span>}</p>
                     <button onClick={() => addMember(u)} disabled={already}
                       className="text-xs font-bold px-3 py-1.5 rounded-full"
                       style={{ background: already ? "#171f33" : "var(--nexus-accent)", color: already ? "#859397" : "#00363e" }}>
@@ -215,6 +218,9 @@ export default function SearchPage({ user }) {
   const [users, setUsers] = useState([]);
   const [posts, setPosts] = useState([]);
   const [hashtags, setHashtags] = useState([]);
+  const [footballTeams, setFootballTeams] = useState([]);
+  const [openTeam, setOpenTeam] = useState(null);
+  const [favoriteTeams, setFavoriteTeams] = useState(() => { try { return new Set(JSON.parse(localStorage.getItem("nexus_sports_favorite_teams") || "[]")); } catch { return new Set(); } });
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -295,6 +301,16 @@ export default function SearchPage({ user }) {
     return () => clearTimeout(t);
   }, [query, activeType, runSearch]);
 
+  // Les clubs sont une catégorie propre : ils ne sont ni des comptes Nexus ni
+  // des publications. Ils restent donc visibles en tête de « Pour toi », sans
+  // dépendre du moteur social qui ne peut pas connaître Galatasaray ou Arsenal.
+  useEffect(() => {
+    if (tab !== "all" || query.trim().length < 2) { setFootballTeams([]); return; }
+    let active = true;
+    const timer = setTimeout(() => searchTeamsFromEspn(query, 8).then((items) => { if (active) setFootballTeams(items); }), 250);
+    return () => { active = false; clearTimeout(timer); };
+  }, [query, tab]);
+
   // Scroll infini.
   useEffect(() => {
     const el = sentinelRef.current;
@@ -310,6 +326,14 @@ export default function SearchPage({ user }) {
 
   const handlePostUpdate = (up) => setPosts((p) => p.map((x) => (x.id === up.id ? up : x)));
   const handlePostDelete = (id) => setPosts((p) => p.filter((x) => x.id !== id));
+  const toggleFootballFavorite = (id) => {
+    setFavoriteTeams((current) => {
+      const next = new Set(current); next.has(id) ? next.delete(id) : next.add(id);
+      try { localStorage.setItem("nexus_sports_favorite_teams", JSON.stringify([...next])); } catch { /* stockage indisponible */ }
+      axios.post(`${API}/users/me/sports-favorites/toggle`, { kind: "team", id }).catch(() => {});
+      return next;
+    });
+  };
 
   const emptyQuery = !query.trim();
 
@@ -317,7 +341,7 @@ export default function SearchPage({ user }) {
     <Layout user={user} compact hideMobileHeader>
       <div className="max-w-2xl mx-auto">
         {/* ── Header collant : barre de recherche + onglets (façon X) ── */}
-        <header className="sticky top-0 z-30" style={{ backgroundColor: "rgba(11,19,38,0.85)", backdropFilter: "blur(20px)" }}>
+        <header className="sticky top-0 z-30 bg-black/90 backdrop-blur-md">
           <div className="px-4 pt-safe-3 pb-2">
             <div className="flex items-center gap-2 rounded-full px-4 h-11" style={{ background: "#131b2e" }}>
               <span className="material-symbols-outlined" style={{ color: "#859397", fontSize: 20 }}>search</span>
@@ -339,6 +363,9 @@ export default function SearchPage({ user }) {
             </div>
           </div>
 
+          <div className="px-4 pb-2">
+            <Link to="/sorties" className="inline-flex rounded-full border border-white/20 px-4 py-2 text-sm font-semibold">Découvrir des sorties</Link>
+          </div>
           {/* Onglets scrollables horizontalement */}
           <div className="flex items-center gap-1 px-2 overflow-x-auto" style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
             {TABS.map((t) => {
@@ -387,7 +414,7 @@ export default function SearchPage({ user }) {
               ) : trending.map((t, i) => (
                 <button
                   key={t.normalized || t.tag}
-                  onClick={() => setQuery(t.tag)}
+                  onClick={() => navigate(hashtagPath(t.tag))}
                   className="w-full text-left px-4 py-3 transition-colors hover:bg-white/5"
                 >
                   <p className="text-[11px]" style={{ color: "#859397" }}>{i + 1} · Tendance</p>
@@ -402,6 +429,14 @@ export default function SearchPage({ user }) {
             </div>
           ) : (
             <div>
+              {/* Clubs de football : les identités certifiées sont déjà triées
+                  par le client ESPN avant les sources de secours. */}
+              {footballTeams.length > 0 && tab === "all" && (
+                <section className="border-b border-white/10 py-2">
+                  <p className="px-4 pb-1 pt-2 text-xs font-black uppercase tracking-wider" style={{ color: "#859397" }}>Équipes de football</p>
+                  {footballTeams.map((team) => <div key={team.id} className="flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-white/5"><button onClick={() => setOpenTeam(team)} className="flex min-w-0 flex-1 items-center gap-3 text-left"><span className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/5">{team.logo ? <img src={team.logo} alt="" className="h-9 w-9 object-contain" loading="lazy" /> : <b>{team.name?.[0]}</b>}{team.verified && <span className="material-symbols-outlined absolute -bottom-0.5 -right-0.5 rounded-full text-sm" style={{ color: "#60a5fa", background: "#0b1326", fontVariationSettings: "'FILL' 1" }}>verified</span>}</span><span className="min-w-0"><span className="flex items-center gap-1 truncate font-bold" style={{ color: "#dae2fd" }}>{team.name}</span><span className="block truncate text-xs" style={{ color: "#859397" }}>{[team.league, team.country].filter(Boolean).join(" · ") || "Club de football"}</span></span></button><button onClick={() => toggleFootballFavorite(team.id)} aria-label="Favori" className="material-symbols-outlined rounded-full p-2" style={{ color: favoriteTeams.has(team.id) ? "#facc15" : "#859397", fontVariationSettings: `'FILL' ${favoriteTeams.has(team.id) ? 1 : 0}` }}>star</button></div>)}
+                </section>
+              )}
               {/* Hashtags (onglet Pour toi) */}
               {hashtags.length > 0 && (tab === "all") && (
                 <div style={{ borderBottom: "1px solid rgba(255,255,255,0.06)" }}>
@@ -447,7 +482,7 @@ export default function SearchPage({ user }) {
               )}
 
               {/* Aucun résultat */}
-              {users.length === 0 && posts.length === 0 && hashtags.length === 0 && (
+              {users.length === 0 && posts.length === 0 && hashtags.length === 0 && footballTeams.length === 0 && (
                 <div className="text-center py-16 px-4" style={{ color: "#859397" }}>
                   <span className="material-symbols-outlined text-4xl block mb-2" style={{ opacity: 0.4 }}>search_off</span>
                   <p className="text-sm">{t("searchpage.no_results", { query })}</p>
@@ -465,6 +500,7 @@ export default function SearchPage({ user }) {
           )}
         </div>
       </div>
+      {openTeam && <FootballTeamCenter team={openTeam} favorite={favoriteTeams.has(openTeam.id)} onToggleFavorite={() => toggleFootballFavorite(openTeam.id)} onClose={() => setOpenTeam(null)} />}
     </Layout>
   );
 }

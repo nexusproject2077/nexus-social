@@ -1,3 +1,4 @@
+import { uploadImage } from "@/lib/uploadImage";
 import { useState } from "react";
 import axios from "axios";
 import { API } from "@/App";
@@ -18,6 +19,7 @@ import { useTranslation } from "react-i18next";
 
 export default function EditProfileModal({ open, onClose, user, onUpdate }) {
   const { t } = useTranslation();
+  const [location, setLocation] = useState(user.location || "");
   const [bio, setBio] = useState(user.bio || "");
   const [profilePic, setProfilePic] = useState(null);
   const [profilePicPreview, setProfilePicPreview] = useState(user.profile_pic);
@@ -54,19 +56,12 @@ export default function EditProfileModal({ open, onClose, user, onUpdate }) {
     setLoading(true);
 
     try {
-      const formData = new FormData();
-      formData.append('bio', bio);
-      if (profilePic) {
-        formData.append('profile_pic', profilePic);
-      }
-      if (coverPic) {
-        formData.append('cover_pic', coverPic);
-      }
-
-      const response = await axios.put(`${API}/auth/profile`, formData, {
-        headers: {
-          'Content-Type': 'multipart/form-data',
-        },
+      const [avatar, cover] = await Promise.all([
+        profilePic ? uploadImage(profilePic) : null,
+        coverPic ? uploadImage(coverPic) : null,
+      ]);
+      const response = await axios.put(`${API}/auth/profile`, {
+        bio, location, ...(avatar && { profile_pic: avatar }), ...(cover && { cover_pic: cover }),
       });
 
       onUpdate(response.data);
@@ -80,25 +75,25 @@ export default function EditProfileModal({ open, onClose, user, onUpdate }) {
 
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="bg-slate-900 border-slate-800 text-white max-w-lg">
+      <DialogContent className="z-[70] max-h-[min(90dvh,calc(100dvh-var(--nexus-safe-top)-var(--nexus-safe-bottom)))] max-w-lg overflow-y-auto border-zinc-800 bg-black text-white">
         <DialogHeader>
           <DialogTitle className="text-xl">{t("editprofile.title")}</DialogTitle>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Bannière de couverture (façon X) + avatar chevauchant */}
+          {/* Couverture et avatar du profil */}
           <div className="relative -mx-6 -mt-2">
-            <div className="relative h-32 overflow-hidden bg-slate-800"
+            <div className="relative h-32 overflow-hidden bg-slate-800 sm:h-36"
               style={{ background: coverPicPreview ? undefined : "linear-gradient(135deg,#0d1e3d,#0b1326)" }}>
               {coverPicPreview && (
                 <img src={coverPicPreview} alt={t("editprofile.cover_alt")} className="w-full h-full object-cover" />
               )}
-              <div className="absolute inset-0" style={{ background: "rgba(2,6,23,0.25)" }} />
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black via-black/30 to-transparent" />
               <Label
                 htmlFor="cover-pic-upload"
-                className="absolute top-2 right-2 bg-black/50 hover:bg-black/70 backdrop-blur rounded-full p-2 cursor-pointer"
+                className="absolute right-2 top-2 flex cursor-pointer items-center gap-2 rounded-full bg-black/70 px-3 py-2 text-xs text-white hover:bg-black"
               >
-                <Camera className="w-4 h-4 text-white" />
+                <Camera className="h-4 w-4" aria-hidden="true" /> Changer la bannière
               </Label>
               <Input
                 id="cover-pic-upload"
@@ -106,7 +101,7 @@ export default function EditProfileModal({ open, onClose, user, onUpdate }) {
                 type="file"
                 accept="image/*"
                 onChange={handleCoverPicChange}
-                className="hidden"
+                className="sr-only"
               />
             </div>
             {/* Avatar chevauchant la bannière */}
@@ -149,6 +144,8 @@ export default function EditProfileModal({ open, onClose, user, onUpdate }) {
               className="bg-slate-800 border-slate-700 text-white"
               rows={4}
             />
+            <Label htmlFor="profile-location" className="block pt-2">Localisation</Label>
+            <Input id="profile-location" value={location} onChange={(event) => setLocation(event.target.value)} maxLength={120} className="border-zinc-800 bg-black" />
           </div>
 
           <div className="flex gap-2 justify-end">

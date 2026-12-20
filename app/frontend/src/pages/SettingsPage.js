@@ -1,3 +1,4 @@
+import ActiveSessions from "@/components/ActiveSessions";
 import React, { useState, useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
@@ -16,17 +17,17 @@ import { isPrivacyStrict, setPrivacyStrict } from '@/lib/privacyStrict';
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
 const C = {
-  surface:   "#0b1326",
-  low:       "#131b2e",
-  container: "#171f33",
-  high:      "#222a3d",
-  bright:    "#31394d",
-  cyan:      (typeof window !== "undefined" && window.localStorage.getItem("nexus_accent")) || "#22d3ee",
-  onPrimary: "#00363e",
+  surface:   "#000000",
+  low:       "#050505",
+  container: "#0a0a0a",
+  high:      "#121212",
+  bright:    "#1b1b1b",
+  cyan:      "#e5e5e5",
+  onPrimary: "#050505",
   outline:   "#859397",
   outlineVar:"#3c494c",
-  onSurface: "#dae2fd",
-  onVariant: "#bbc9cd",
+  onSurface: "#f5f5f5",
+  onVariant: "#c9c9c9",
   error:     "#ffb4ab",
 };
 
@@ -354,6 +355,7 @@ export default function SettingsPage({ user, setUser }) {
     try {
       const res = await axios.get(`${API}/users/me/settings`);
       setSettings(res.data);
+      if (res.data?.ad_targeting) localStorage.setItem("nexus_ad_targeting", JSON.stringify(res.data.ad_targeting));
       if (res.data?.profile) setProfileData(res.data.profile);
     } catch { toast.error(t("settings.err_loading")); }
     finally { setLoading(false); }
@@ -374,6 +376,23 @@ export default function SettingsPage({ user, setUser }) {
     } catch { toast.error(t("settings.err_generic")); }
   };
 
+  const updateAdTargeting = async (key, value) => {
+    const previous = settings?.ad_targeting || {};
+    const next = { ...previous, [key]: value };
+    setSettings((current) => ({ ...current, ad_targeting: next }));
+    try {
+      const response = await axios.put(`${API}/users/me/ad-targeting`, { [key]: value });
+      const saved = response.data || next;
+      setSettings((current) => ({ ...current, ad_targeting: saved }));
+      localStorage.setItem("nexus_ad_targeting", JSON.stringify(saved));
+      window.dispatchEvent(new Event("nexus:ad-targeting-change"));
+      toast.success(t("settings.updated"));
+    } catch {
+      setSettings((current) => ({ ...current, ad_targeting: previous }));
+      toast.error(t("settings.err_generic"));
+    }
+  };
+
   const updateProfile = async () => {
     setSaving(true);
     try {
@@ -385,7 +404,8 @@ export default function SettingsPage({ user, setUser }) {
     finally { setSaving(false); }
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await axios.post(API + "/users/me/sessions/logout", null, {timeout:3000}).catch(() => {});
     localStorage.removeItem("token");
     if (setUser) setUser(null);
     navigate("/auth");
@@ -402,6 +422,15 @@ export default function SettingsPage({ user, setUser }) {
       URL.revokeObjectURL(url);
       toast.success(t("settings.export_done"));
     } catch { toast.error(t("settings.export_failed")); }
+  };
+
+  const handleDeletionRequest = async () => {
+    if (!window.confirm("Supprimer définitivement votre compte ? Vous serez déconnecté et l’effacement sera lancé.")) return;
+    try {
+      await axios.post(API + "/users/me/deletion-request", {confirm:true});
+      localStorage.removeItem("token"); localStorage.removeItem("nexus_user"); window.location.replace("/");
+      toast.success("Demande de suppression envoyée.");
+    } catch { toast.error(t("settings.err_generic")); }
   };
 
   const navSections = [
@@ -815,7 +844,7 @@ export default function SettingsPage({ user, setUser }) {
                   placeholder={t("settings.add_word_placeholder")}
                   maxLength={60}
                   className="flex-1 rounded-xl px-3 py-2.5 text-sm outline-none"
-                  style={{ backgroundColor: "#171f33", color: C.onSurface, border: "1px solid rgba(255,255,255,0.08)" }}
+                  style={{ backgroundColor: "#0a0a0a", color: C.onSurface, border: "1px solid rgba(255,255,255,0.1)" }}
                 />
                 <button
                   onClick={addMuted}
@@ -829,7 +858,7 @@ export default function SettingsPage({ user, setUser }) {
                 <div className="flex flex-wrap gap-2 mt-3">
                   {words.map((w) => (
                     <span key={w} className="inline-flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-full text-xs font-semibold"
-                      style={{ backgroundColor: "#171f33", color: C.onSurface, border: "1px solid rgba(255,255,255,0.08)" }}>
+                      style={{ backgroundColor: "#0a0a0a", color: C.onSurface, border: "1px solid rgba(255,255,255,0.1)" }}>
                       {w}
                       <button onClick={() => removeMuted(w)} aria-label={`Retirer ${w}`}
                         className="w-5 h-5 rounded-full flex items-center justify-center active:scale-90"
@@ -851,15 +880,15 @@ export default function SettingsPage({ user, setUser }) {
       <Card>
         <CardHeader title={t("settings.data_control")} icon="database" />
         <RowItem icon="download" label={t("settings.export_data")} sublabel={t("settings.export_all_sub")} onClick={handleDataExport} />
-        <RowItem icon="delete_forever" label={t("settings.request_deletion")} sublabel={t("settings.request_deletion_sub")} onClick={() => toast.info(t("settings.contact_support"))} danger />
+        <RowItem icon="delete_forever" label={t("settings.request_deletion")} sublabel={t("settings.request_deletion_sub")} onClick={handleDeletionRequest} danger />
       </Card>
 
       {/* Ad targeting */}
       <Card>
         <CardHeader title={t("settings.ad_targeting")} icon="target" />
-        <ToggleRow label={t("settings.personalized_ads")} sublabel={t("settings.personalized_ads_sub")} checked={true} onChange={() => toast.info(t("settings.setting_soon"))} />
-        <ToggleRow label={t("settings.third_party_data")} sublabel={t("settings.third_party_data_sub")} checked={false} onChange={() => toast.info(t("settings.setting_soon"))} />
-        <ToggleRow label={t("settings.geo_targeting")} sublabel={t("settings.geo_targeting_sub")} checked={false} onChange={() => toast.info(t("settings.setting_soon"))} />
+        <ToggleRow label={t("settings.personalized_ads")} sublabel={t("settings.personalized_ads_sub")} checked={Boolean(settings?.ad_targeting?.personalized_ads)} onChange={(value) => updateAdTargeting("personalized_ads", value)} />
+        <ToggleRow label={t("settings.third_party_data")} sublabel={t("settings.third_party_data_sub")} checked={Boolean(settings?.ad_targeting?.third_party_data)} onChange={(value) => updateAdTargeting("third_party_data", value)} />
+        <ToggleRow label={t("settings.geo_targeting")} sublabel={t("settings.geo_targeting_sub")} checked={Boolean(settings?.ad_targeting?.geo_targeting)} onChange={(value) => updateAdTargeting("geo_targeting", value)} />
       </Card>
     </div>
   );
@@ -903,25 +932,7 @@ export default function SettingsPage({ user, setUser }) {
       {/* Sessions */}
       <Card>
         <CardHeader title={t("settings.active_sessions")} icon="devices" />
-        <div className="p-5 space-y-3">
-          {[
-            { icon: "laptop", name: t("settings.dev_web"), detail: t("settings.dev_web_detail"), active: true },
-            { icon: "smartphone", name: t("settings.dev_mobile"), detail: t("settings.dev_mobile_detail"), active: false },
-          ].map((s, i) => (
-            <div key={i} className="flex items-center gap-4 p-3 rounded-xl" style={{ background: C.high }}>
-              <span className="material-symbols-outlined text-lg" style={{ color: s.active ? C.cyan : C.outline }}>{s.icon}</span>
-              <div className="flex-1 min-w-0">
-                <p className="text-xs font-bold" style={{ color: C.onSurface }}>{s.name}</p>
-                <p className="text-[10px]" style={{ color: C.outline }}>{s.detail}</p>
-                {s.active && <p className="text-[9px] font-bold uppercase tracking-wider mt-0.5" style={{ color: C.cyan }}>{t("settings.current_session")}</p>}
-              </div>
-            </div>
-          ))}
-          <button onClick={() => toast.info(t("settings.logout_others"))} className="w-full mt-2 py-2 text-xs font-bold rounded-xl transition-all hover:opacity-80"
-            style={{ border: `1px solid ${C.outlineVar}`, color: C.outline }}>
-            {t("settings.logout_all_others")}
-          </button>
-        </div>
+        <ActiveSessions />
       </Card>
 
       {/* Password */}
@@ -1306,9 +1317,9 @@ export default function SettingsPage({ user, setUser }) {
             <Link to="/comment-ca-marche" className="hover:text-cyan-400 transition-colors">{t("settings.how")}</Link>
             <Link to="/guides" className="hover:text-cyan-400 transition-colors">{t("settings.guides")}</Link>
             <Link to="/faq" className="hover:text-cyan-400 transition-colors">{t("settings.faq")}</Link>
-            <a href={`${API}/legal/terms-of-service`} target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">{t("settings.terms")}</a>
-            <a href={`${API}/legal/privacy-policy`} target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">{t("settings.privacy_policy")}</a>
-            <a href={`${API}/legal/cookie-policy`} target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">{t("settings.cookies")}</a>
+            <a href="/cgu" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">{t("settings.terms")}</a>
+            <a href="/confidentialite" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">{t("settings.privacy_policy")}</a>
+            <a href="/cookies" target="_blank" rel="noopener noreferrer" className="hover:text-cyan-400 transition-colors">{t("settings.cookies")}</a>
             <span>Nexus v4.0 · EEA Node</span>
           </div>
         </main>

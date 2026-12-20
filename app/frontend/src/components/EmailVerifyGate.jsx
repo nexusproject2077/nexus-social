@@ -22,10 +22,12 @@ export default function EmailVerifyGate({ user, setUser }) {
     setSending(true);
     try {
       const r = await axios.post(`${API}/verify/email/send`);
-      if (r.data?.dev_code) toast.message(t("emailverify.demo_code", { code: r.data.dev_code }), { description: t("emailverify.demo_desc") });
-      else if (!silent) toast.success(t("emailverify.code_sent", { email: user?.email }));
+      if (r.data?.already_verified) {
+        const me = await axios.get(`${API}/auth/me`);
+        setUser(me.data);
+      } else if (!silent) toast.success(t("emailverify.code_sent", { email: user?.email }));
     } catch (e) {
-      if (!silent) toast.error(e.response?.data?.detail || t("emailverify.send_failed"));
+      toast.error(e.response?.data?.detail || t("emailverify.send_failed"));
     } finally { setSending(false); }
   };
 
@@ -38,10 +40,11 @@ export default function EmailVerifyGate({ user, setUser }) {
   }, []);
 
   const confirm = async () => {
-    if (code.trim().length < 4) return toast.error(t("emailverify.enter_code"));
+    if (!/^\d{6}$/.test(code.trim())) return toast.error(t("emailverify.enter_code"));
     setBusy(true);
     try {
-      await axios.post(`${API}/verify/email/confirm`, { code: code.trim() });
+      const { data } = await axios.post(`${API}/verify/email/confirm`, { code: code.trim() });
+      if (data.token) localStorage.setItem("token", data.token);
       const me = await axios.get(`${API}/auth/me`);
       setUser && setUser(me.data);
       toast.success(t("emailverify.confirmed"));
@@ -68,8 +71,9 @@ export default function EmailVerifyGate({ user, setUser }) {
         </div>
         <input
           value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+          onChange={(e) => setCode(e.target.value.replace(/\s+/g, "").replace(/\D/g, "").slice(0, 6))}
           inputMode="numeric"
+          autoComplete="one-time-code"
           maxLength={6}
           placeholder={t("emailverify.placeholder")}
           className="w-full mb-3 px-4 py-3 rounded-2xl outline-none text-center text-lg tracking-[0.4em] font-bold"

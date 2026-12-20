@@ -1,3 +1,4 @@
+import { clearReferral, referralPayload } from "@/lib/referral";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import axios from "axios";
@@ -10,7 +11,7 @@ import LanguageSwitcher from "../components/LanguageSwitcher";
 export default function AuthPage({ setUser }) {
   const { t } = useTranslation();
   const geo = useGeo();
-  const [isLogin, setIsLogin] = useState(false);
+  const [isLogin, setIsLogin] = useState(() => window.location.pathname === "/login" && new URLSearchParams(window.location.search).get("signup") !== "1");
   const [formData, setFormData] = useState({
     name: "",
     email: "",
@@ -133,7 +134,8 @@ export default function AuthPage({ setUser }) {
         : {
             email: formData.email,
             password: formData.password,
-            username: formData.name.toLowerCase().replace(/\s+/g, "_"),
+            username: formData.name.trim().normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9_]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40),
+            terms_accepted: termsAccepted,
             first_name: formData.name.split(" ")[0] || formData.name,
             last_name: formData.name.split(" ").slice(1).join(" ") || "",
             birthdate: formData.birthdate,
@@ -142,25 +144,12 @@ export default function AuthPage({ setUser }) {
             location: formData.location,
             phone: formData.phone,
             is_private: privateAccount,
-            ref:
-              (() => {
-                try {
-                  return (
-                    new URLSearchParams(window.location.search).get("ref") ||
-                    localStorage.getItem("nexus_ref") ||
-                    undefined
-                  );
-                } catch {
-                  return undefined;
-                }
-              })(),
+            ...referralPayload(),
           };
 
       const response = await axios.post(`${API}${endpoint}`, payload);
       // Parrainage consommé à l'inscription : on l'efface pour ne pas le réutiliser.
-      if (!isLogin) {
-        try { localStorage.removeItem("nexus_ref"); } catch { /* ignore */ }
-      }
+      if (!isLogin) clearReferral();
 
       // Inscription → on force l'affichage du guide de bienvenue à l'arrivée sur
       // le fil (même si le drapeau « déjà vu » existe sur cet appareil).
@@ -213,7 +202,7 @@ export default function AuthPage({ setUser }) {
 
       <main
         className="min-h-[100dvh] lg:h-screen grid lg:grid-cols-2"
-        style={{ backgroundColor: "#0b1326", color: "#dae2fd" }}
+        style={{ backgroundColor: "#000", color: "#f5f5f5" }}
       >
         {/* Sélecteur de langue — accessible dès l'arrivée sur la page. */}
         <div className="fixed top-3 right-3 z-50 rounded-full px-1.5 py-0.5"
@@ -224,7 +213,7 @@ export default function AuthPage({ setUser }) {
         {/* Left Column: Branding */}
         <section
           className="hidden lg:flex flex-col justify-center p-16 relative overflow-hidden"
-          style={{ backgroundColor: "#060e20" }}
+          style={{ backgroundColor: "#000" }}
         >
           <div
             className="absolute rounded-full blur-[120px]"
@@ -272,7 +261,7 @@ export default function AuthPage({ setUser }) {
         {/* Right Column: Form */}
         <section
           className="flex items-center justify-center p-5 sm:p-8 lg:p-12 lg:h-screen lg:overflow-y-auto"
-          style={{ backgroundColor: "#0b1326" }}
+          style={{ backgroundColor: "#000" }}
         >
           <div className="w-full max-w-md space-y-5 py-4">
             {/* Mobile logo */}
@@ -518,7 +507,7 @@ export default function AuthPage({ setUser }) {
                     <a
                       className="hover:underline transition-all"
                       style={{ color: "#8aebff" }}
-                      href={`${API}/legal/terms-of-service`}
+                      href="/cgu"
                       target="_blank"
                       rel="noopener noreferrer"
                     >
@@ -585,9 +574,11 @@ export default function AuthPage({ setUser }) {
                 <Link to="/comment-ca-marche" className="hover:underline" style={{ color: "#859397" }}>{t("auth.nav_how")}</Link>
                 <Link to="/guides" className="hover:underline" style={{ color: "#859397" }}>{t("auth.nav_guides")}</Link>
                 <Link to="/faq" className="hover:underline" style={{ color: "#859397" }}>{t("auth.nav_faq")}</Link>
-                <a href={`${API}/legal/terms-of-service`} target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: "#859397" }}>{t("auth.nav_terms")}</a>
-                <a href={`${API}/legal/privacy-policy`} target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: "#859397" }}>{t("auth.nav_privacy")}</a>
-                <a href={`${API}/legal/cookie-policy`} target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: "#859397" }}>{t("auth.nav_cookies")}</a>
+                <a href="/cgu" target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: "#859397" }}>{t("auth.nav_terms")}</a>
+                <a href="/confidentialite" target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: "#859397" }}>{t("auth.nav_privacy")}</a>
+                <a href="/cookies" target="_blank" rel="noopener noreferrer" className="hover:underline" style={{ color: "#859397" }}>{t("auth.nav_cookies")}</a>
+                <Link to="/mentions-legales" className="hover:underline" style={{ color: "#859397" }}>Mentions légales</Link>
+                <button type="button" className="hover:underline" style={{ color: "#859397" }} onClick={() => window.dispatchEvent(new Event("nexus-manage-cookies"))}>Gérer mes cookies</button>
               </nav>
             </footer>
           </div>
@@ -597,13 +588,13 @@ export default function AuthPage({ setUser }) {
       {/* Overlay 2FA : code de connexion reçu par email */}
       {twofa && (
         <div className="fixed inset-0 z-[999] flex items-center justify-center p-4" style={{ background: "rgba(3,7,18,0.94)", backdropFilter: "blur(6px)" }}>
-          <form onSubmit={submit2fa} className="w-full max-w-sm rounded-3xl p-6" style={{ background: "#0b1326", border: "1px solid rgba(255,255,255,0.08)" }}>
+          <form onSubmit={submit2fa} className="w-full max-w-sm rounded-3xl p-6" style={{ background: "#050505", border: "1px solid rgba(255,255,255,0.1)" }}>
             <div className="text-center mb-4">
               <span className="material-symbols-outlined text-4xl mb-1" style={{ color: "#22d3ee" }}>encrypted</span>
               <h2 className="font-black text-lg" style={{ color: "#dae2fd" }}>{t("auth.twofa_title")}</h2>
               <p className="text-sm mt-1" style={{ color: "#859397" }}>{t("auth.twofa_sent_to")} <b style={{ color: "#dae2fd" }}>{twofa.email}</b>.</p>
             </div>
-            <input autoFocus value={twofaCode} onChange={(e) => setTwofaCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            <input autoFocus autoComplete="one-time-code" value={twofaCode} onChange={(e) => setTwofaCode(e.target.value.replace(/\s+/g, "").replace(/\D/g, "").slice(0, 6))}
               inputMode="numeric" maxLength={6} placeholder={t("auth.code_placeholder")}
               className="w-full mb-3 px-4 py-3 rounded-2xl outline-none text-center text-lg tracking-[0.4em] font-bold"
               style={{ background: "#131b2e", color: "#dae2fd", border: "1px solid #2a3550" }} />
@@ -618,7 +609,7 @@ export default function AuthPage({ setUser }) {
       {/* Overlay Mot de passe oublié */}
       {forgot && (
         <div className="fixed inset-0 z-[999] flex items-center justify-center p-4" style={{ background: "rgba(3,7,18,0.94)", backdropFilter: "blur(6px)" }}>
-          <form onSubmit={submitForgot} className="w-full max-w-sm rounded-3xl p-6" style={{ background: "#0b1326", border: "1px solid rgba(255,255,255,0.08)" }}>
+          <form onSubmit={submitForgot} className="w-full max-w-sm rounded-3xl p-6" style={{ background: "#050505", border: "1px solid rgba(255,255,255,0.1)" }}>
             <div className="text-center mb-4">
               <span className="material-symbols-outlined text-4xl mb-1" style={{ color: "#22d3ee" }}>lock_reset</span>
               <h2 className="font-black text-lg" style={{ color: "#dae2fd" }}>{t("auth.forgot_title")}</h2>
